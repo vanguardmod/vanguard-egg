@@ -1,0 +1,82 @@
+# =============================================================================
+# Image: build and push ghcr.io/vanguardmod/gameserver (amd64 + arm64)
+# -----------------------------------------------------------------------------
+# Tags:
+#   latest            every build from main (what the egg uses)
+#   YYYY-MM-DD        date of the build, to pin or roll back an image
+#   sha-<short>       the commit it was built from
+#   <egg version>     on egg release tags egg-vX.Y.Z -> X.Y.Z
+# Also rebuilt weekly so Debian security updates reach the image even when
+# nothing in docker/ changes.
+# =============================================================================
+name: Image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docker/**"
+      - ".github/workflows/image.yml"
+    tags: ["egg-v*"]
+  workflow_dispatch:
+  schedule:
+    # Mondays 03:41 UTC, before the weekly CI run.
+    - cron: "41 3 * * 1"
+
+# GITHUB_TOKEN may push packages of this repository; nothing else.
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/vanguardmod/gameserver
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # QEMU lets the amd64 runner build the arm64 variant. The image only
+      # runs apt-get, so emulation costs a minute, not an hour.
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Date tag in UTC, computed once so all tags of a build agree.
+      - name: Build date
+        id: date
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/egg-v') }}
+            type=raw,value=${{ steps.date.outputs.date }}
+            type=sha,prefix=sha-
+            type=match,pattern=egg-v(.*),group=1
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # Weekly rebuilds must pick up new Debian packages, so no layer
+          # cache for the apt step; the build is small anyway.
+          no-cache: ${{ github.event_name == 'schedule' }}
+          provenance: false

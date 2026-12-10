@@ -1,0 +1,95 @@
+# ============================================================================
+# Leak-guard — no WolfGuard in a public repo
+# ============================================================================
+# WHY THIS EXISTS (owner rule, non-negotiable):
+#   The WolfGuard anti-cheat subsystem — its code, its cvars (the `wg_`
+#   prefix), and even the name "WolfGuard" — must NEVER appear in a public
+#   repository. It lives only in the project's private backend repo. This
+#   job is the automated tripwire that keeps every public repo clean: it
+#   FAILS the build the moment a WolfGuard trace is committed, so a leak is
+#   caught in CI instead of being published.
+#
+# WHAT IT DOES:
+#   Scans the whole checked-out repository tree (every tracked file) for a
+#   case-insensitive match of the forbidden terms below and fails the job on
+#   any hit. Running on `push` AND `pull_request` means it guards both the
+#   branch tree and anything a PR would merge in: a PR that adds a trace is
+#   caught because the trace is present in the tree at the PR ref.
+#
+# REUSABLE TEMPLATE:
+#   This file is identical across all public VanguardMod repos — drop it in
+#   .github/workflows/no-wolfguard.yml unchanged. The only things you ever
+#   edit are the FORBIDDEN and ALLOW lists in the step below; keep them in
+#   sync across repos.
+# ============================================================================
+
+name: no-wolfguard
+
+# Guard every push and every pull request. No path filter on purpose: a
+# WolfGuard trace must not slip in via any file, anywhere in the tree.
+on:
+  push:
+  pull_request:
+
+# Read-only: the job only needs to read the code it checks out.
+permissions:
+  contents: read
+
+jobs:
+  leak-guard:
+    name: no WolfGuard traces
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Grep the tree for WolfGuard traces
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # --- Forbidden terms (case-insensitive, extended regex) ----------
+          # - "wolfguard"  : the name in any casing (WolfGuard, WOLFGUARD, …).
+          # - "\bwg_"      : the WolfGuard cvar / identifier prefix wg_*.
+          #                  The word boundary keeps it from matching an
+          #                  unrelated token that merely ends in "wg_"
+          #                  (e.g. "swg_foo"); a real wg_ identifier always
+          #                  starts at a word boundary.
+          FORBIDDEN='wolfguard|\bwg_'
+
+          # --- Allowlist (neutral tokens that are NOT WolfGuard) -----------
+          # The PUBLIC global ban list keeps the neutral name vg_banlist*
+          # (no "WolfGuard", no wg_). It does not match FORBIDDEN today, but
+          # it is listed here so that, if the pattern is ever broadened, the
+          # neutral ban-list name stays allowed. Extend this list (|-joined)
+          # if a new neutral term is ever flagged by mistake.
+          ALLOW='vg_banlist'
+
+          # Scan tracked files only (fast; skips .git and build artifacts).
+          # Exclude THIS workflow file: it necessarily spells out the search
+          # terms above and would otherwise flag itself.
+          matches="$(git grep -nI --no-color -iE "$FORBIDDEN" \
+            -- . ':(exclude).github/workflows/no-wolfguard.yml' || true)"
+
+          # Keep only real violations: strip any allowlisted neutral token
+          # from each hit line, then re-test. A line that matched *only*
+          # because of an allowlisted token is not a violation.
+          violations=""
+          if [ -n "$matches" ]; then
+            while IFS= read -r line; do
+              [ -n "$line" ] || continue
+              stripped="$(printf '%s' "$line" | sed -E "s/($ALLOW)//Ig")"
+              if printf '%s' "$stripped" | grep -qiE "$FORBIDDEN"; then
+                violations="${violations}${line}"$'\n'
+              fi
+            done <<< "$matches"
+          fi
+
+          if [ -n "$violations" ]; then
+            echo "::error::WolfGuard trace(s) found. WolfGuard must never be in a public repo (owner rule). Remove or neutralize the lines below."
+            printf '%s\n' "$violations"
+            exit 1
+          fi
+
+          echo "OK: no WolfGuard traces in the tree."

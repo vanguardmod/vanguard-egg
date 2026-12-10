@@ -1,0 +1,302 @@
+{
+    "_comment": "VanguardMod Pterodactyl egg. GENERATED from egg/egg.template.json + egg/install.sh + egg/vanguard-start.sh by tools/build-egg.py - edit those files, not this one. https://github.com/vanguardmod/vanguard-egg",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": "https://github.com/vanguardmod/vanguard-egg/releases/latest/download/egg-vanguardmod.json"
+    },
+    "exported_at": "@@EXPORTED_AT@@",
+    "name": "VanguardMod (ET: Legacy)",
+    "author": "info@vanguardmod.com",
+    "description": "VanguardMod server for Wolfenstein: Enemy Territory on ETLegacy. Installs the latest ETLegacy and VanguardMod releases (or pinned versions) plus one of the official profiles: cup (competitive, no fun mode), fun or insanity (fun mode with bots), or custom (your own configs). Reinstall updates engine and mod and keeps your local.cfg. Docs: https://github.com/vanguardmod/vanguard-egg",
+    "features": [],
+    "docker_images": {
+        "VanguardMod": "ghcr.io/vanguardmod/gameserver:latest"
+    },
+    "file_denylist": [],
+    "startup": "./vanguard-start.sh",
+    "config": {
+        "files": "{}",
+        "startup": "{\n    \"done\": \"Opening IP socket\"\n}",
+        "logs": "{}",
+        "stop": "quit"
+    },
+    "scripts": {
+        "installation": {
+            "script": "@@INSTALL_SH@@",
+            "container": "ghcr.io/parkervcp/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Server Name",
+            "description": "Name in the server browser (ET colour codes like ^1 are allowed). Do not call your server \"Official\": that name is reserved for the VanguardMod project servers.",
+            "env_variable": "SERVER_NAME",
+            "default_value": "^7Vanguard^1Mod ^7Server",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Server Profile",
+            "description": "cup = competitive (stopwatch, cup rules, no fun mode, no bots); fun = fun mode with Omni-bots; insanity = fun mode turned up (weapon war, per-map fun settings) with bots; custom = the installer never touches your configs (first install seeds a minimal server.cfg). Applied by Settings -> Reinstall Server; vanguard/local.cfg is always kept.",
+            "env_variable": "SERVER_PROFILE",
+            "default_value": "fun",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:cup,fun,insanity,custom",
+            "field_type": "text"
+        },
+        {
+            "name": "RCON Password",
+            "description": "Remote console password (at least 8 characters, no \" ; or \\). Required. Use a different one on every server. Never shown in the console.",
+            "env_variable": "RCON_PASSWORD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|min:8|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Server Password",
+            "description": "Password players need to join. Empty = public server.",
+            "env_variable": "SERVER_PASSWORD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Referee Password",
+            "description": "Referee login (/ref <password>: pause, lock teams, start matches). Empty = no referee login. Must differ from the RCON password.",
+            "env_variable": "REFEREE_PASSWORD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Shoutcaster Password",
+            "description": "Shoutcaster login (/sclogin <password>) for casts. Empty = disabled. Must differ from the RCON password.",
+            "env_variable": "SHOUTCAST_PASSWORD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Private Slot Password",
+            "description": "Password of the private slots (the cup profile reserves 2): admins join with /password <this> even when the server is full. Empty = private slots unusable. Must differ from the RCON password.",
+            "env_variable": "PRIVATE_PASSWORD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Max Players",
+            "description": "Player slots (sv_maxclients, bots count). Empty = the profile's value (cup 14, fun 26, insanity 22).",
+            "env_variable": "MAX_PLAYERS",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|integer|between:2,64",
+            "field_type": "text"
+        },
+        {
+            "name": "Start Map",
+            "description": "Map to start on. Empty = the profile's map rotation from its first map (recommended). A map set here is loaded right after the first rotation map; the rotation continues from there.",
+            "env_variable": "MAP",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|regex:/^[A-Za-z0-9_.-]+$/|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Message of the Day",
+            "description": "Text shown to players when they connect (g_motd). Empty = the profile's text.",
+            "env_variable": "SERVER_MOTD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:128",
+            "field_type": "text"
+        },
+        {
+            "name": "Omni-bot",
+            "description": "auto = the profile decides (cup: off, fun/insanity: on); 1 = bots on; 0 = bots off.",
+            "env_variable": "OMNIBOT",
+            "default_value": "auto",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:auto,0,1",
+            "field_type": "text"
+        },
+        {
+            "name": "Bots: fill up to",
+            "description": "Omni-bot MaxBots: bots fill the server up to this many players (humans count). Empty = the profile's value (fun 12).",
+            "env_variable": "BOT_MAXBOTS",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|integer|between:0,64",
+            "field_type": "text"
+        },
+        {
+            "name": "Bots: always keep",
+            "description": "Omni-bot MinBots: bots that stay even when humans fill the server (-1 = none). Empty = the profile's value.",
+            "env_variable": "BOT_MINBOTS",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|integer|between:-1,64",
+            "field_type": "text"
+        },
+        {
+            "name": "Bots: difficulty",
+            "description": "Omni-bot difficulty 0 (easiest) to 6 (hardest), -1 = random per bot. Empty = the profile's value.",
+            "env_variable": "BOT_DIFFICULTY",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|integer|between:-1,6",
+            "field_type": "text"
+        },
+        {
+            "name": "VanguardMod Version",
+            "description": "latest = newest VanguardMod release, fetched on every reinstall. Or pin a version such as 0.13.1 (a release tag of github.com/vanguardmod/vanguard-mod).",
+            "env_variable": "VG_VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|regex:/^[A-Za-z0-9.-]+$/|max:32",
+            "field_type": "text"
+        },
+        {
+            "name": "ETLegacy Version",
+            "description": "latest = newest ETLegacy release, fetched on every reinstall (tested weekly by the egg's CI). Or pin a version such as 2.86.2 or 2.83.2.",
+            "env_variable": "ETL_VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|regex:/^[A-Za-z0-9.-]+$/|max:16",
+            "field_type": "text"
+        },
+        {
+            "name": "Auto-update",
+            "description": "1 = at every start, install a newer VanguardMod release (checksum-verified, the previous version is kept in .vg-previous/) and refresh the official profile files; only when VanguardMod Version is latest. 0 = update only on Reinstall. Failures only warn; the server always starts. local.cfg and passwords are never touched.",
+            "env_variable": "AUTO_UPDATE",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:0,1",
+            "field_type": "text"
+        },
+        {
+            "name": "Architecture",
+            "description": "auto = the node's CPU (x86_64 or aarch64). Set only to force one.",
+            "env_variable": "ETL_ARCH",
+            "default_value": "auto",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "required|string|in:auto,x86_64,aarch64",
+            "field_type": "text"
+        },
+        {
+            "name": "ETLegacy download URL",
+            "description": "Admin override: direct URL of an etlegacy-vX.Y.Z-<arch>.tar.gz, used instead of looking it up on etlegacy.com (e.g. if the site changes). Empty = automatic (recommended).",
+            "env_variable": "ETL_DOWNLOAD_URL",
+            "default_value": "",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "nullable|string|url|max:255",
+            "field_type": "text"
+        },
+        {
+            "name": "Hunk Megs",
+            "description": "Engine memory pool in MB (com_hunkmegs). 256 fits every stock map with bots; raise for big custom maps.",
+            "env_variable": "HUNK_MEGS",
+            "default_value": "256",
+            "user_viewable": true,
+            "user_editable": false,
+            "rules": "required|integer|between:128,1024",
+            "field_type": "text"
+        },
+        {
+            "name": "List on master servers",
+            "description": "1 = public internet server, shown in the server browser; 0 = LAN/unlisted.",
+            "env_variable": "PUBLIC_SERVER",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:0,1",
+            "field_type": "text"
+        },
+        {
+            "name": "Global ban list",
+            "description": "1 = refuse players on the project's signed global ban list (recommended, no key needed); 0 = off.",
+            "env_variable": "VG_BANLIST",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:0,1",
+            "field_type": "text"
+        },
+        {
+            "name": "FastDL URL",
+            "description": "Optional web space for fast HTTP downloads, e.g. https://dl.example.com (it must hold vanguard/ and etmain/ folders). Clients then fetch missing pk3s from there instead of the slow in-game download, and at every start the server copies the custom maps listed in <URL>/etmain/maps.txt into etmain/. Empty = off. Problems only warn; the server always starts.",
+            "env_variable": "FASTDL_URL",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|url|starts_with:http://,https://|max:200",
+            "field_type": "text"
+        },
+        {
+            "name": "Stats key",
+            "description": "Server API key from vanguardmod.com (server admin -> API keys, ability matches.submit; the server must be verified there). Set = every finished match is sent to the website (fun leaderboard, player profiles); only GUID hashes, never raw GUIDs or IPs. Empty = off. Secret: treat it like a password.",
+            "env_variable": "STATS_KEY",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|regex:/^vgm_[A-Za-z0-9]{20,80}$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Stats URL",
+            "description": "Website that receives the match stats. Change only for a test site.",
+            "env_variable": "STATS_URL",
+            "default_value": "https://vanguardmod.com",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "required|string|url|starts_with:https://|max:200",
+            "field_type": "text"
+        },
+        {
+            "name": "Profile source repository",
+            "description": "GitHub repository with the official profiles (official-servers/). Change only to use a fork.",
+            "env_variable": "PROFILE_REPO",
+            "default_value": "vanguardmod/vanguard-tools",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "required|string|regex:/^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$/|max:100",
+            "field_type": "text"
+        },
+        {
+            "name": "Profile source ref",
+            "description": "Git branch, tag or commit of the profile repository. main = the latest published profiles.",
+            "env_variable": "PROFILE_REF",
+            "default_value": "main",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "required|string|regex:/^[A-Za-z0-9_.\\/-]+$/|max:100",
+            "field_type": "text"
+        }
+    ]
+}

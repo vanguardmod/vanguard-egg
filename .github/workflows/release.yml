@@ -1,0 +1,94 @@
+# =============================================================================
+# Release: publish the egg as a versioned GitHub release asset
+# -----------------------------------------------------------------------------
+# Push a tag egg-vX.Y.Z on main -> a release "Egg vX.Y.Z" with
+# egg-vanguardmod.json and install.sh attached. Since egg-v1.3.1 the egg's
+# install script is a small bootstrap that downloads install.sh from
+# releases/download/egg-vX.Y.Z/ and runs it only if its SHA-256 matches the
+# one baked into the egg (the panel cuts install scripts above 65,535 bytes;
+# see tools/build-egg.py). So the tag must match egg/VERSION, and the
+# uploaded install.sh must hash to exactly that pin. The website's downloads page and the egg's
+# meta.update_url link to releases/latest/download/egg-vanguardmod.json, so
+# hosts always get the newest released egg. Release notes come from the
+# matching CHANGELOG.md section.
+# =============================================================================
+name: Release
+
+on:
+  push:
+    tags: ["egg-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # Never publish an egg that is out of sync with its sources or invalid.
+      - run: python3 tools/build-egg.py --check
+      - run: python3 tools/validate-egg.py
+
+      # The bootstrap downloads releases/download/egg-v<egg/VERSION>/install.sh;
+      # a tag that differs would publish an egg pointing at another release.
+      - name: Tag matches egg/VERSION
+        run: |
+          want="egg-v$(cat egg/VERSION)"
+          [ "$GITHUB_REF_NAME" = "$want" ] || { echo "tag $GITHUB_REF_NAME != $want (egg/VERSION)"; exit 1; }
+
+      # Build the full installer from the tagged sources and check it hashes
+      # to the SHA-256 the egg's bootstrap pins, before anything is uploaded.
+      - name: Build install.sh and check the bootstrap's pin
+        run: |
+          python3 tools/build-egg.py --installer install.sh
+          pin="$(python3 -c "import json,re;s=json.load(open('egg-vanguardmod.json'))['scripts']['installation']['script'];print(re.search(r'^INSTALLER_SHA256=\"([0-9a-f]{64})\"$',s,re.M).group(1))")"
+          got="$(sha256sum install.sh | cut -d' ' -f1)"
+          echo "pin=$pin built=$got"
+          [ "$pin" = "$got" ] || { echo "install.sh does not match the egg's pin"; exit 1; }
+          bash -n install.sh
+
+      # CHANGELOG section "## [X.Y.Z] - date" up to the next "## [".
+      - name: Release notes
+        run: |
+          ver="${GITHUB_REF_NAME#egg-v}"
+          awk -v v="$ver" '
+            $0 ~ "^## \\[" v "\\]" {on=1; next}
+            on && /^## \[/ {exit}
+            on {print}
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          [ -s "$RUNNER_TEMP/notes.md" ] || { echo "CHANGELOG.md has no section for $ver"; exit 1; }
+          echo "VER=$ver" >> "$GITHUB_ENV"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" egg-vanguardmod.json install.sh \
+            --title "Egg v$VER" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+
+      # Check what hosts really get: download both assets the way the panel
+      # and the bootstrap do, cut the egg's script at the TEXT limit like the
+      # panel, bash -n it, and run the bootstrap's own checksum against the
+      # downloaded install.sh.
+      - name: Verify the published assets
+        run: |
+          mkdir -p "$RUNNER_TEMP/pub"
+          cd "$RUNNER_TEMP/pub"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/$GITHUB_REF_NAME"
+          curl -fsSL --retry 5 --retry-all-errors -o egg.json "$base/egg-vanguardmod.json"
+          curl -fsSL --retry 5 --retry-all-errors -o install.sh "$base/install.sh"
+          python3 -c "import json,sys;sys.stdout.write(json.load(open('egg.json'))['scripts']['installation']['script'])" > boot.sh
+          size="$(wc -c < boot.sh)"
+          echo "egg install script: $size bytes"
+          [ "$size" -le 16384 ] || { echo "install script too large"; exit 1; }
+          head -c 65535 boot.sh | cmp - boot.sh
+          bash -n boot.sh
+          bash -n install.sh
+          pin="$(sed -n 's/^INSTALLER_SHA256="\([0-9a-f]\{64\}\)"$/\1/p' boot.sh)"
+          got="$(sha256sum install.sh | cut -d' ' -f1)"
+          echo "pin=$pin asset=$got"
+          [ -n "$pin" ] && [ "$pin" = "$got" ] || { echo "published install.sh does not match the egg"; exit 1; }
+          grep -qF "releases/download/egg-v\${EGG_VERSION}/install.sh" boot.sh
+          grep -qx "EGG_VERSION=\"${GITHUB_REF_NAME#egg-v}\"" boot.sh
