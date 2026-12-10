@@ -71,8 +71,8 @@ RUN apt-get update \
 # (amd64/arm64); a plain "docker build" without buildx falls back to the
 # build host's architecture via dpkg. curl is already installed above.
 ARG STATS_SHIPPER_VERSION=0.2.0
-ARG STATS_SHIPPER_SHA256_X86_64=9f96a91f7e1da2187484e7a5e9d38bbd7b7d455bc700f8ff7644bff1c31e5731
-ARG STATS_SHIPPER_SHA256_AARCH64=e1ea842f1b411af975df7560279a74948ed56c4c887c8f4e9bc45bbcb5be0ed3
+ARG STATS_SHIPPER_SHA256_X86_64=162347112348bdd1a70d9c0aefbb5a2a2ab444cee78d9d82e0e2e7e9d4614d96
+ARG STATS_SHIPPER_SHA256_AARCH64=71a9515168201649b2bd948dd115e573b74a173ab880bf5994119bc4e7c5a89c
 ARG TARGETARCH
 RUN set -eu; \
     arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
