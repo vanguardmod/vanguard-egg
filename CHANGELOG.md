@@ -6,6 +6,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-12
+
+### Fixed
+
+- **Auto-update refreshes a release re-published under the same version.**
+  The start-time update compared only the version tag. When a release's
+  `vanguard-<tag>-server.zip` was rebuilt and re-uploaded under the same
+  tag (VanguardMod v0.24.1), servers kept the old pk3, players downloaded
+  the new one, its checksum failed the pure check and their game
+  re-downloaded it forever. The installer now records the server file's
+  SHA-256 (`vanguard_digest` in `vanguard/.egg-installed`) and the start
+  script compares it with the digest GitHub publishes for that version,
+  downloading again when it changed (same checksum check and rollback as a
+  normal update). Without a recorded value (installed by egg 1.3.1 or
+  older) nothing is re-downloaded; such servers get the check after one
+  **Reinstall**. `tests/autoupdate.sh` covers it (cases 13-16).
+
 ### Documentation
 
 - README (EN + DE): the `vanguardmod/vanguard-media` row of the repository table mentions the videos (trailer, gameplay videos, feature clips and the player on GitHub Pages); it still said only screenshots and GIFs.

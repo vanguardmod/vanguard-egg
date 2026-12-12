@@ -181,6 +181,13 @@ default) and `VG_VERSION=latest`, every start checks GitHub first:
   staging folder and then swapped in (mod pk3, qagame/tvgame, Omni-bot
   runtime). The console says `auto-update: update v0.13.1 -> v0.14.0` or
   `auto-update: VanguardMod v0.14.0 is up to date`.
+- a release **re-published under the same version** (egg v1.3.2+) is
+  caught too: the installer records the SHA-256 of the server file, and
+  when GitHub's checksum for that version changes the start downloads it
+  again (`auto-update: v0.24.1 was re-published (server.zip digest
+  changed) - refreshing`). Without this a server kept the old pk3 while
+  players downloaded the new one, and their game re-downloaded it forever.
+  Servers installed with an older egg get this after one **Reinstall**.
 - the replaced files move to **`.vg-previous/`** in the server folder (one
   version is kept). They leave `vanguard/` on purpose: an old pk3 there
   would still be on the pure server's search path.

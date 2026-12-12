@@ -26,6 +26,16 @@
 #   7. release without digest-> not installed without a checksum
 #   8. custom profile        -> profile files never touched
 #   9. second update         -> .vg-previous/ holds only the last version
+#  10. padded pk3 name       -> v0.15.1+ zero-padded pk3 accepted
+#  11. padded -> padded      -> the pk3 is replaced
+#  12. no mod pk3            -> release refused
+#  13. same tag, same digest -> "up to date", nothing downloaded
+#  14. same tag re-cut       -> new server.zip digest: refreshed and the new
+#                               digest recorded (the v0.24.1 endless-download
+#                               case: version-only kept a stale pk3)
+#  15. no recorded digest    -> installed by egg <= 1.3.1: "up to date", so
+#                               such servers never re-download on every boot
+#  16. re-cut, bad checksum  -> refresh attempted but rejected, build kept
 # =============================================================================
 
 set -euo pipefail
@@ -61,8 +71,9 @@ release() {
     zipdir="$WWW/gh/vanguardmod/vanguard-mod/releases/download/$tag"
     mkdir -p "$d/vanguard/omni-bot/et/user" "$d/manual" "$zipdir"
     # PK3_NAME overrides the pk3 file name: VanguardMod v0.15.1+ publishes
-    # it with zero-padded numbers (vanguard_v000.015.001.pk3).
-    echo "pk3 $tag" > "$d/vanguard/${PK3_NAME:-vanguard_$tag.pk3}"
+    # it with zero-padded numbers (vanguard_v000.015.001.pk3). PK3_TEXT
+    # overrides its content, to model a release re-cut under the same tag.
+    echo "${PK3_TEXT:-pk3 $tag}" > "$d/vanguard/${PK3_NAME:-vanguard_$tag.pk3}"
     echo "qagame $tag" > "$d/vanguard/qagame.mp.x86_64.so"
     echo "qagame $tag" > "$d/vanguard/qagame.mp.aarch64.so"
     echo "tvgame $tag" > "$d/vanguard/tvgame.mp.x86_64.so"
@@ -185,6 +196,8 @@ check "bot logs kept" test -f "$SRV/vanguard/omni-bot/et/logs/bot.log"
 check "no manual/ unpacked" test ! -e "$SRV/vanguard/manual"
 check "marker: vanguard_version=v0.2.0" marker "vanguard_version=v0.2.0"
 check "marker: previous_vanguard_version=v0.1.0" marker "previous_vanguard_version=v0.1.0"
+check "marker: vanguard_digest = published server.zip digest" \
+    marker "vanguard_digest=$(sha256sum "$WWW/gh/vanguardmod/vanguard-mod/releases/download/v0.2.0/vanguard-v0.2.0-server.zip" | cut -d' ' -f1)"
 check "profile refreshed" grep -qx "new profile 1" "$SRV/vanguard/profile.cfg"
 check "vgfun installed" test -f "$SRV/vanguard/maps/oasis.vgfun"
 check "admin file in maps/ kept" test -f "$SRV/vanguard/maps/mine.cfg"
@@ -288,6 +301,53 @@ start
 check "server started" started
 check "refused" has "has no vanguard/vanguard_v0.17.0.pk3"
 check "v0.16.0 kept" test -f "$SRV/vanguard/vanguard_v000.016.000.pk3"
+
+echo "== 13. same tag, unchanged digest -> up to date"
+# Republish v0.16.0 with exactly the digest recorded by case 11's update.
+D16="$(sed -n 's/^vanguard_digest=//p' "$SRV/vanguard/.egg-installed")"
+check "marker: digest recorded by the last update" test -n "$D16"
+PK3_NAME=vanguard_v000.016.000.pk3 release v0.16.0 "$D16"
+start
+check "server started" started
+check "mod up to date" has "auto-update: VanguardMod v0.16.0 is up to date"
+check "no refresh line" hasnt "re-published"
+check "no update line" hasnt "auto-update: update"
+
+echo "== 14. same tag re-cut in place (new digest) -> refreshed"
+# The real failure (VanguardMod v0.24.1): a release rebuilt and re-uploaded
+# under the same tag. A version-only check kept the stale pk3; its checksum
+# no longer matched what clients downloaded, so they re-downloaded forever.
+PK3_NAME=vanguard_v000.016.000.pk3 PK3_TEXT="pk3 v0.16.0 rebuilt" release v0.16.0
+NEWD="$(sha256sum "$WWW/gh/vanguardmod/vanguard-mod/releases/download/v0.16.0/vanguard-v0.16.0-server.zip" | cut -d' ' -f1)"
+start
+check "server started" started
+check "log: re-published -> refreshing" has "auto-update: v0.16.0 was re-published (server.zip digest changed) - refreshing"
+check "log: update v0.16.0 -> v0.16.0" has "auto-update: update v0.16.0 -> v0.16.0"
+check "rebuilt pk3 in vanguard/" grep -qx "pk3 v0.16.0 rebuilt" "$SRV/vanguard/vanguard_v000.016.000.pk3"
+check "only one pk3 in vanguard/" test "$(find "$SRV/vanguard" -maxdepth 1 -name '*.pk3' | wc -l)" -eq 1
+check "marker: new digest recorded" marker "vanguard_digest=$NEWD"
+check "marker: version unchanged" marker "vanguard_version=v0.16.0"
+check "scratch dir removed" test ! -e "$SRV/.vg-update"
+
+echo "== 15. no recorded digest (installed by egg 1.3.1 or older) -> up to date"
+sed -i '/^vanguard_digest=/d' "$SRV/vanguard/.egg-installed"
+PK3_NAME=vanguard_v000.016.000.pk3 PK3_TEXT="pk3 v0.16.0 rebuilt again" release v0.16.0
+start
+check "server started" started
+check "mod up to date (no baseline to compare)" has "auto-update: VanguardMod v0.16.0 is up to date"
+check "no refresh without a baseline" hasnt "re-published"
+check "installed pk3 untouched" grep -qx "pk3 v0.16.0 rebuilt" "$SRV/vanguard/vanguard_v000.016.000.pk3"
+
+echo "== 16. re-cut with a digest that does not match the download -> rejected"
+printf 'vanguard_digest=%s\n' "$NEWD" >> "$SRV/vanguard/.egg-installed"
+PK3_NAME=vanguard_v000.016.000.pk3 PK3_TEXT="pk3 v0.16.0 tampered" release v0.16.0 "$(printf 'e%.0s' $(seq 1 64))"
+start
+check "server started" started
+check "refresh attempted" has "re-published"
+check "checksum mismatch reported" has "checksum mismatch for vanguard-v0.16.0-server.zip - rejected"
+check "installed pk3 kept" grep -qx "pk3 v0.16.0 rebuilt" "$SRV/vanguard/vanguard_v000.016.000.pk3"
+check "marker: digest unchanged" marker "vanguard_digest=$NEWD"
+check "scratch dir removed" test ! -e "$SRV/.vg-update"
 
 echo
 echo "auto-update tests: $PASS passed, $FAIL failed"

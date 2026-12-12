@@ -349,6 +349,14 @@ log "VanguardMod version: $VG_TAG"
 
 fetch "https://github.com/vanguardmod/vanguard-mod/releases/download/${VG_TAG}/vanguard-${VG_TAG}-server.zip" \
     "$WORK/vanguard.zip" || die "download of vanguard-${VG_TAG}-server.zip failed (does release $VG_TAG exist?)"
+# The server.zip's SHA-256, recorded in the marker below. vanguard-start.sh
+# compares it to the digest GitHub publishes for the asset, so a release that
+# is re-cut IN PLACE under the same tag (e.g. the v0.24.1 pk3 rebuilt as a
+# multi-platform pk3) is detected and refreshed - a version-only check keeps
+# the stale pk3, and a pk3 that no longer matches what clients pull from
+# FastDL/the release traps them in an endless re-download. This equals the
+# asset's GitHub "digest", so the two are directly comparable.
+VG_DIGEST="$(sha256sum "$WORK/vanguard.zip" | cut -d' ' -f1)"
 # Only vanguard/ is game data. The archive's manual/ (two ~40 MB PDFs) and
 # licence texts are skipped; the licence files go next to the mod below.
 mkdir -p "$WORK/vg"
@@ -553,6 +561,7 @@ egg_version=@@EGG_VERSION@@
 etl_version=$ETL_RESOLVED
 etl_arch=$ETL_ARCH
 vanguard_version=$VG_TAG
+vanguard_digest=$VG_DIGEST
 profile=$SERVER_PROFILE
 profile_source=$PROFILE_REPO@$PROFILE_REF
 installed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)

@@ -239,8 +239,9 @@ vg_pk3_main() {
 
 # mod_update: see the section header. Returns 0 in every expected case.
 mod_update() {
-    local installed latest json digest arch zip stage f name undo pk3 rc=0
+    local installed installed_digest latest json digest arch zip stage f name undo pk3 rc=0
     installed="$(marker_get vanguard_version)"
+    installed_digest="$(marker_get vanguard_digest)"
     arch="$(marker_get etl_arch)"
     if [ -z "$arch" ]; then
         case "$(uname -m)" in aarch64|arm64) arch=aarch64 ;; *) arch=x86_64 ;; esac
@@ -254,25 +255,37 @@ mod_update() {
         upd_warn "unexpected answer from GitHub (no valid tag_name) - skipped"
         return 0
     fi
+    # The asset's object runs from its "name" to its "browser_download_url";
+    # the digest ("sha256:<hex>", published by GitHub for every release asset)
+    # lies in between. Parsed with sed because the image has no jq. Read BEFORE
+    # the up-to-date gate so a release re-cut in place under the same tag is
+    # caught (see below). Needs no extra tools.
+    digest="$(printf '%s' "$json" \
+        | sed -E "s/.*\"name\": *\"vanguard-${latest//./\\.}-server\\.zip\"//; s/\"browser_download_url\".*//" \
+        | grep -oE '"digest": *"sha256:[0-9a-f]{64}"' | grep -oE '[0-9a-f]{64}' | head -n1)" || true
     if [ "$latest" = "$installed" ]; then
-        log "auto-update: VanguardMod $installed is up to date"
-        return 0
-    fi
-    # Only move forward: a server that was pinned before and then set back
-    # to latest, or a withdrawn release, must not be downgraded here.
-    if [ -n "$installed" ] && [ "$(printf '%s\n%s\n' "$installed" "$latest" | sort -V | tail -n1)" != "$latest" ]; then
+        # Same version tag - but a release asset can be rebuilt and re-uploaded
+        # under the same tag (e.g. the v0.24.1 pk3 re-cut as a multi-platform
+        # pk3). A version-only gate would keep the stale pk3; its checksum then
+        # differs from what clients download from FastDL/the release and they
+        # loop forever re-downloading it. So refresh when the published digest
+        # no longer matches the one recorded at install/last update. When either
+        # digest is unknown we cannot compare, so keep the build rather than
+        # re-download it on every boot.
+        if [ -z "$digest" ] || [ -z "$installed_digest" ] || [ "$digest" = "$installed_digest" ]; then
+            log "auto-update: VanguardMod $installed is up to date"
+            return 0
+        fi
+        log "auto-update: $installed was re-published (server.zip digest changed) - refreshing"
+    elif [ -n "$installed" ] && [ "$(printf '%s\n%s\n' "$installed" "$latest" | sort -V | tail -n1)" != "$latest" ]; then
+        # Only move forward: a server that was pinned before and then set back
+        # to latest, or a withdrawn release, must not be downgraded here.
         log "auto-update: installed $installed is newer than the latest release $latest - kept"
         return 0
     fi
     for f in unzip sha256sum; do
         command -v "$f" >/dev/null 2>&1 || { upd_warn "$f is missing in this Docker image - update skipped (use ghcr.io/vanguardmod/gameserver:latest)"; return 0; }
     done
-    # The asset's object runs from its "name" to its "browser_download_url";
-    # the digest ("sha256:<hex>", published by GitHub for every release
-    # asset) lies in between. Parsed with sed because the image has no jq.
-    digest="$(printf '%s' "$json" \
-        | sed -E "s/.*\"name\": *\"vanguard-${latest//./\\.}-server\\.zip\"//; s/\"browser_download_url\".*//" \
-        | grep -oE '"digest": *"sha256:[0-9a-f]{64}"' | grep -oE '[0-9a-f]{64}' | head -n1)" || true
     if [ -z "$digest" ]; then
         upd_warn "release $latest has no SHA-256 digest for vanguard-$latest-server.zip - not installed without a checksum"
         return 0
@@ -365,6 +378,7 @@ mod_update() {
     mv -- "$UPD/previous" "$PREV" || true
     printf 'vanguard_version=%s\nreplaced_at=%s\n' "${installed:-unknown}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$PREV/.version" 2>/dev/null || true
     marker_set vanguard_version "$latest"
+    marker_set vanguard_digest "$digest"
     marker_set previous_vanguard_version "${installed:-unknown}"
     marker_set auto_updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     rm -rf "${UPD:?}"

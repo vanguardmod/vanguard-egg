@@ -188,6 +188,14 @@ und `VG_VERSION=latest` prüft jeder Start zuerst GitHub:
   (Mod-pk3, qagame/tvgame, Omni-bot-Laufzeit). Die Konsole meldet
   `auto-update: update v0.13.1 -> v0.14.0` oder
   `auto-update: VanguardMod v0.14.0 is up to date`.
+- ein Release, das **unter derselben Version neu veröffentlicht** wurde
+  (ab Egg v1.3.2), wird ebenfalls erkannt: der Installer merkt sich die
+  SHA-256 der Server-Datei, und ändert sich GitHubs Prüfsumme für diese
+  Version, lädt der Start sie neu (`auto-update: v0.24.1 was re-published
+  (server.zip digest changed) - refreshing`). Ohne das behielt ein Server
+  das alte pk3, während Spieler das neue luden, und ihr Spiel lud es endlos
+  neu. Mit einem älteren Egg installierte Server bekommen das nach einer
+  **Neuinstallation**.
 - die ersetzten Dateien wandern nach **`.vg-previous/`** im Serverordner
   (eine Version wird aufbewahrt). Sie verlassen `vanguard/` absichtlich:
   ein altes pk3 dort läge weiter im Suchpfad des Pure-Servers.
