@@ -6,6 +6,44 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-13
+
+### Fixed
+
+- **A release without Omni-bot no longer deletes the bots.** The
+  installer emptied `vanguard/omni-bot/` (keeping `et/user/` and
+  `et/logs/`) before it knew whether the new server zip brings a runtime.
+  Two VanguardMod dev builds were published without `vanguard/omni-bot/`,
+  and a **Reinstall** left the server without bots (`Omni-bot: Looking
+  for .../omnibot_et.x86_64.so, not found`, `Unable to Initialize
+  Omni-Bot`). The runtime is now replaced only when the package carries a
+  complete one (the bot library of the server's architecture,
+  `global_scripts/` and `et/`); otherwise the installed runtime is kept
+  and the install log says so with a `WARNING`. The verification summary
+  shows the bot library as `[OK]` or `[WARN]` (a missing one does not fail
+  the install: the `cup` profile runs without bots). The start-time
+  auto-update follows the same rule (`WARNING: auto-update: release ...
+  has no complete Omni-bot runtime`). Tests: `tests/omnibot.sh` (new, the
+  installer's step) and `tests/autoupdate.sh` cases 17-19.
+- `tests/bootstrap.sh`: the "old layout" check (the full installer cut at
+  65,535 bytes) asked for `bash -n` to fail, which only depended on where
+  the cut lands; with the larger installer it lands in a plain word and
+  parses. It now checks that the cut loses the installer's end.
+
+### Behoben (Deutsch)
+
+- **Ein Release ohne Omni-bot löscht die Bots nicht mehr.** Der Installer
+  leerte `vanguard/omni-bot/` (außer `et/user/` und `et/logs/`), bevor er
+  wusste, ob die neue Server-ZIP eine Laufzeit mitbringt. Zwei
+  VanguardMod-Dev-Builds erschienen ohne `vanguard/omni-bot/`, und eine
+  **Neuinstallation** hinterließ den Server ohne Bots. Die Laufzeit wird
+  jetzt nur ersetzt, wenn das Paket eine vollständige enthält
+  (Bot-Bibliothek der Server-Architektur, `global_scripts/` und `et/`);
+  sonst bleibt die installierte, und das Installationslog meldet das mit
+  `WARNING`. Die Zusammenfassung zeigt die Bot-Bibliothek als `[OK]` oder
+  `[WARN]` (eine fehlende lässt die Installation nicht scheitern). Das
+  Auto-Update beim Start folgt derselben Regel.
+
 ## [1.3.2] - 2026-12-12
 
 ### Fixed

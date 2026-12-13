@@ -36,6 +36,13 @@
 #  15. no recorded digest    -> installed by egg <= 1.3.1: "up to date", so
 #                               such servers never re-download on every boot
 #  16. re-cut, bad checksum  -> refresh attempted but rejected, build kept
+#  17. release without omni-bot/ (the VanguardMod v0.25.0-dev3 case)
+#                            -> the mod is updated, the installed Omni-bot
+#                               runtime and the admin's bot settings are
+#                               kept, a warning names what is missing
+#  18. omni-bot/ without this server's bot library (only another
+#      platform's)           -> kept too, same warning
+#  19. a complete release again -> the runtime is replaced as usual
 # =============================================================================
 
 set -euo pipefail
@@ -65,10 +72,15 @@ mkdir -p "$WWW/api/repos/vanguardmod/vanguard-mod/releases" "$WWW/api/repos/vang
 
 # release TAG [DIGEST]: build vanguard-TAG-server.zip (same layout as the
 # real one: vanguard/ + manual/) and publish it as "latest". DIGEST
-# overrides the asset's sha256 ("none" = no digest field).
+# overrides the asset's sha256 ("none" = no digest field). OMNIBOT
+# shapes vanguard/omni-bot/: "full" (default; the bot libraries of the
+# real package, global_scripts/, et/nav/, et/user/), "none" (no omni-bot/
+# at all, like VanguardMod v0.25.0-dev2/-dev3) or "i386-only" (only
+# another platform's library).
 release() {
     local tag="$1" d="$WORK/build-$1" zipdir
     zipdir="$WWW/gh/vanguardmod/vanguard-mod/releases/download/$tag"
+    rm -rf "$d"
     mkdir -p "$d/vanguard/omni-bot/et/user" "$d/manual" "$zipdir"
     # PK3_NAME overrides the pk3 file name: VanguardMod v0.15.1+ publishes
     # it with zero-padded numbers (vanguard_v000.015.001.pk3). PK3_TEXT
@@ -80,6 +92,16 @@ release() {
     echo "VanguardMod" > "$d/vanguard/description.txt"
     echo "runtime $tag" > "$d/vanguard/omni-bot/omnibot_et.so"
     echo "release default" > "$d/vanguard/omni-bot/et/user/omni-bot.cfg"
+    case "${OMNIBOT:-full}" in
+        full)
+            echo "runtime $tag" > "$d/vanguard/omni-bot/omnibot_et.x86_64.so"
+            echo "runtime $tag" > "$d/vanguard/omni-bot/omnibot_et.aarch64.so"
+            mkdir -p "$d/vanguard/omni-bot/global_scripts" "$d/vanguard/omni-bot/et/nav"
+            echo "core $tag" > "$d/vanguard/omni-bot/global_scripts/main.gm"
+            echo "nav $tag" > "$d/vanguard/omni-bot/et/nav/oasis.way" ;;
+        i386-only) ;;
+        none) rm -rf "$d/vanguard/omni-bot" ;;
+    esac
     echo "pdf" > "$d/manual/manual.pdf"
     (cd "$d" && python3 -c 'import sys, zipfile, os
 z = zipfile.ZipFile(sys.argv[1], "w")
@@ -157,6 +179,7 @@ echo "modules v0.1.0" > "$SRV/vanguard/zzz_vanguard_modules_v0.1.0.pk3"
 echo "qagame v0.1.0" > "$SRV/vanguard/qagame.mp.x86_64.so"
 echo "VanguardMod" > "$SRV/vanguard/description.txt"
 echo "runtime v0.1.0" > "$SRV/vanguard/omni-bot/omnibot_et.so"
+echo "runtime v0.1.0" > "$SRV/vanguard/omni-bot/omnibot_et.x86_64.so"
 echo "admin bot settings" > "$SRV/vanguard/omni-bot/et/user/omni-bot.cfg"
 echo "old log" > "$SRV/vanguard/omni-bot/et/logs/bot.log"
 echo "admin map file" > "$SRV/vanguard/maps/mine.cfg"
@@ -190,7 +213,10 @@ check "old modules pk3 gone from vanguard/" test ! -e "$SRV/vanguard/zzz_vanguar
 check "old pk3 kept in .vg-previous/" grep -qx "pk3 v0.1.0" "$SRV/.vg-previous/vanguard_v0.1.0.pk3"
 check "old qagame kept in .vg-previous/" grep -qx "qagame v0.1.0" "$SRV/.vg-previous/qagame.mp.x86_64.so"
 check "only one pk3 in vanguard/" test "$(find "$SRV/vanguard" -maxdepth 1 -name '*.pk3' | wc -l)" -eq 1
-check "new omni-bot runtime" grep -qx "runtime v0.2.0" "$SRV/vanguard/omni-bot/omnibot_et.so"
+check "new omni-bot runtime" grep -qx "runtime v0.2.0" "$SRV/vanguard/omni-bot/omnibot_et.x86_64.so"
+check "new omni-bot scripts" grep -qx "core v0.2.0" "$SRV/vanguard/omni-bot/global_scripts/main.gm"
+check "old omni-bot kept in .vg-previous/" grep -qx "runtime v0.1.0" "$SRV/.vg-previous/omni-bot/omnibot_et.x86_64.so"
+check "no Omni-bot warning for a complete release" hasnt "no complete Omni-bot runtime"
 check "admin bot settings kept" grep -qx "admin bot settings" "$SRV/vanguard/omni-bot/et/user/omni-bot.cfg"
 check "bot logs kept" test -f "$SRV/vanguard/omni-bot/et/logs/bot.log"
 check "no manual/ unpacked" test ! -e "$SRV/vanguard/manual"
@@ -348,6 +374,41 @@ check "checksum mismatch reported" has "checksum mismatch for vanguard-v0.16.0-s
 check "installed pk3 kept" grep -qx "pk3 v0.16.0 rebuilt" "$SRV/vanguard/vanguard_v000.016.000.pk3"
 check "marker: digest unchanged" marker "vanguard_digest=$NEWD"
 check "scratch dir removed" test ! -e "$SRV/.vg-update"
+
+echo "== 17. release without omni-bot/ (VanguardMod v0.25.0-dev3) -> runtime kept"
+# Until egg 1.3.3 the swap only asked for the directory; the installer
+# (install.sh) even wiped omni-bot/ unconditionally, which is how a
+# Reinstall with v0.25.0-dev3 deleted the bots. Same rule here and there.
+PK3_NAME=vanguard_v000.017.000.pk3 OMNIBOT=none release v0.17.0
+echo "admin bot settings" > "$SRV/vanguard/omni-bot/et/user/omni-bot.cfg"
+OB_BEFORE="$(cat "$SRV/vanguard/omni-bot/omnibot_et.x86_64.so")"
+start
+check "server started" started
+check "mod updated" grep -qx "pk3 v0.17.0" "$SRV/vanguard/vanguard_v000.017.000.pk3"
+check "marker: vanguard_version=v0.17.0" marker "vanguard_version=v0.17.0"
+check "warning names the missing runtime" has "WARNING: auto-update: release v0.17.0 has no complete Omni-bot runtime (omnibot_et.x86_64.so"
+check "installed runtime kept" grep -qxF "$OB_BEFORE" "$SRV/vanguard/omni-bot/omnibot_et.x86_64.so"
+check "installed bot scripts kept" test -f "$SRV/vanguard/omni-bot/global_scripts/main.gm"
+check "admin bot settings kept" grep -qx "admin bot settings" "$SRV/vanguard/omni-bot/et/user/omni-bot.cfg"
+check "kept runtime not moved to .vg-previous/" test ! -e "$SRV/.vg-previous/omni-bot"
+check "scratch dir removed" test ! -e "$SRV/.vg-update"
+
+echo "== 18. omni-bot/ without this server's bot library -> runtime kept"
+PK3_NAME=vanguard_v000.018.000.pk3 OMNIBOT=i386-only release v0.18.0
+start
+check "server started" started
+check "mod updated" grep -qx "pk3 v0.18.0" "$SRV/vanguard/vanguard_v000.018.000.pk3"
+check "warning" has "release v0.18.0 has no complete Omni-bot runtime"
+check "installed runtime kept" grep -qxF "$OB_BEFORE" "$SRV/vanguard/omni-bot/omnibot_et.x86_64.so"
+check "the partial copy's i386 library not merged in" bash -c "! grep -qx 'runtime v0.18.0' '$SRV/vanguard/omni-bot/omnibot_et.so'"
+
+echo "== 19. a complete release replaces the runtime again"
+PK3_NAME=vanguard_v000.019.000.pk3 release v0.19.0
+start
+check "server started" started
+check "new runtime" grep -qx "runtime v0.19.0" "$SRV/vanguard/omni-bot/omnibot_et.x86_64.so"
+check "admin bot settings kept" grep -qx "admin bot settings" "$SRV/vanguard/omni-bot/et/user/omni-bot.cfg"
+check "no Omni-bot warning" hasnt "no complete Omni-bot runtime"
 
 echo
 echo "auto-update tests: $PASS passed, $FAIL failed"

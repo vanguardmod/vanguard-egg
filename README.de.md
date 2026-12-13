@@ -160,7 +160,8 @@ im Dateimanager des Panels sichtbar.
 |---|---|---|
 | `etlded`, `etmain/*.cfg` | Egg | ersetzt |
 | `etmain/pak0-2.pk3` | Egg | behalten, wenn die Prüfsumme stimmt |
-| `vanguard/qagame*`, `tvgame*`, `vanguard_v*.pk3`, `omni-bot/` | Egg | ersetzt (altes pk3 entfernt) |
+| `vanguard/qagame*`, `tvgame*`, `vanguard_v*.pk3` | Egg | ersetzt (altes pk3 entfernt) |
+| `vanguard/omni-bot/` (außer `et/user/`, `et/logs/`) | Egg | ersetzt, wenn das Release eine vollständige Omni-bot-Laufzeit enthält, sonst behalten (ab Egg v1.3.3, Warnung im Installationslog) |
 | `vanguard/server.cfg`, `profile.cfg`, `mapcycle.cfg`, `omni-bot.cfg`, `maps/*.vgfun` | Egg (Profil) | ersetzt, außer bei `custom` |
 | `vanguard/secrets.cfg` | Egg | bei jedem Start aus dem Panel neu geschrieben |
 | `etmain/<map>.pk3` aus der FastDL-`maps.txt` | Webspace | bei jedem Start geladen/ersetzt, wenn sie fehlt oder abweicht; nie gelöscht |
@@ -204,6 +205,14 @@ und `VG_VERSION=latest` prüft jeder Start zuerst GitHub:
   Commit hat. `custom` wird nie angefasst.
 - **nie angefasst:** `local.cfg`, `secrets.cfg`, `vg_adminlevels.cfg`,
   `vg_admin.db`, die Omni-bot-Einstellungen in `et/user/` und die Logs.
+- die **Omni-bot-Laufzeit wird nur durch eine vollständige ersetzt** (ab
+  Egg v1.3.3): fehlen einem Release die Bot-Bibliothek der
+  Server-Architektur (`omnibot_et.x86_64.so` / `omnibot_et.aarch64.so`),
+  `global_scripts/` oder `et/`, bleibt die installierte Laufzeit, und das
+  Log meldet `WARNING: auto-update: release ... has no complete Omni-bot
+  runtime`. Der Installer (Neuinstallation) hält sich an dieselbe Regel.
+  Warum: zwei VanguardMod-Dev-Builds erschienen ohne Omni-bot, und eine
+  Neuinstallation hat die Bots gelöscht.
 - **Fehler warnen nur** (GitHub nicht erreichbar oder Rate-Limit, falsche
   Prüfsumme, Platte voll): der Server startet mit der installierten
   Version. Die Prüfung bricht nach 3 s (Verbindung) / 8 s (gesamt) ab, ein
@@ -389,6 +398,7 @@ Fehlersuche: das stats-shipper-README und das Handbuch (Anhang
 | Spieler laden langsam, obwohl `FASTDL_URL` gesetzt ist | Die Datei fehlt auf dem Webspace unter genau diesem Namen (Groß-/Kleinschreibung!), deshalb ist der Client auf den UDP-Download zurückgefallen. |
 | `failed to load qagame` | Falsche Architektur oder beschädigte Installation: neu installieren. |
 | Bots joinen nicht | `OMNIBOT=auto` mit dem Profil `cup` heißt keine Bots. `OMNIBOT=1` setzen oder `fun` nehmen. |
+| Serverlog `Omni-bot: Looking for .../omnibot_et.x86_64.so, not found` / `Unable to Initialize Omni-Bot`; Installationslog `WARNING: ... no complete Omni-bot runtime` oder `[WARN] vanguard/omni-bot/... missing` | Das installierte VanguardMod-Release hat keine Omni-bot-Laufzeit, und vorher war auch keine installiert. Mit Egg v1.3.2 oder älter hat eine Neuinstallation mit so einem Release auch eine funktionierende gelöscht. Egg auf v1.3.3 oder neuer aktualisieren und mit einem Release **neu installieren**, das `vanguard/omni-bot/` enthält (jedes reguläre Release). |
 | `GeoIP: Error opening database GeoIP.dat` | Harmlos (keine Länderflaggen). Der Installer lädt die Datei; neu installieren, falls der Mirror nicht erreichbar war. |
 | Deine `custom`-Einstellungen werden nach einem Mapwechsel überschrieben | ETLegacys `g_customConfig` (Standard `defaultpublic`) lädt bei jedem Mapstart eine `.config`-Datei. `set g_customConfig ""` in deine `server.cfg` schreiben (die angelegte hat es, die offiziellen Profile auch). |
 
