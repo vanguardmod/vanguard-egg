@@ -139,7 +139,7 @@ Danach im Tab **Startup** des Servers:
 | `HUNK_MEGS` | `256` | Speicherpool der Engine in MB (nur Admin) |
 | `PUBLIC_SERVER` | `1` | `1` = auf den Masterservern gelistet, `0` = nicht gelistet |
 | `VG_BANLIST` | `1` | Spieler auf der globalen VanguardMod-Bannliste abweisen (kein Schlüssel nötig); der Server lädt die signierte Liste bei jedem Start und alle 5 Minuten, siehe [Globale Bannliste](#globale-bannliste). `0` = aus |
-| `FASTDL_URL` | *(leer)* | Webspace für schnelle HTTP-Downloads, z. B. `https://dl.example.com`; gleicht auch eigene Maps ab, siehe [FastDL](#fastdl-schnelle-downloads) |
+| `FASTDL_URL` | *(leer)* | Webspace für schnelle HTTP-Downloads, z. B. `https://dl.example.com`; das Spiel bekommt immer die `http://`-Form (ET-2.60b-Clients), der Webspace muss also auch über normales http ohne Weiterleitung antworten; gleicht auch eigene Maps ab, siehe [FastDL](#fastdl-schnelle-downloads) |
 | `STATS_KEY` | *(leer)* | Server-Schlüssel `vgm_…` mit der Fähigkeit `matches.submit` von vanguardmod.com; schickt beendete Matches an die Website, siehe [Match-Statistiken](#match-statistiken). Leer = aus |
 | `STATS_URL` | `https://vanguardmod.com` | Versteckt: Website, die die Match-Statistiken empfängt (nur https) |
 | `VG_BANLIST_URL` | `https://vanguardmod.com/api/v1/banlist` | Versteckt: Quelle der signierten globalen Bannliste (nur https; nur für eine Testseite ändern) |
@@ -298,7 +298,7 @@ Festgelegte Versionen ändern sich nur, wenn du sie änderst und neu installiers
 Spieler, denen ein pk3 fehlt (eine neue VanguardMod-Version, eine eigene
 Map), laden es normalerweise vom Gameserver selbst, über UDP mit ein paar
 hundert KB/s. Mit **FastDL** schickt der Gameserver sie stattdessen zu
-einem Webspace, und sie laden über HTTP(S) mit voller Geschwindigkeit. Seit
+einem Webspace, und sie laden über HTTP mit voller Geschwindigkeit. Seit
 Egg v1.1.0 schaltet eine Variable das ein: **`FASTDL_URL`**, z. B.
 `https://dl.example.com`.
 
@@ -315,7 +315,8 @@ genau so geschrieben wie die Datei auf dem Gameserver heißt
 **Was das Startskript macht, wenn `FASTDL_URL` gesetzt ist:**
 
 - schreibt `sv_allowDownload 1`, `sv_wwwDownload 1`, `sv_wwwBaseURL` (die
-  URL ohne abschließendes `/`) und `sv_wwwDlDisconnected 1` in
+  URL ohne abschließendes `/`, **immer mit `http://`**, siehe unten) und
+  `sv_wwwDlDisconnected 1` in
   `vanguard/secrets.cfg`; `local.cfg` kann jeden davon überschreiben.
   `sv_wwwDlDisconnected 1` (seit Egg v1.3.0, vorher `0`) lässt den
   Spieler den Server während des Downloads verlassen; danach verbindet
@@ -334,6 +335,10 @@ genau so geschrieben wie die Datei auf dem Gameserver heißt
   abgelehnt, das Limit ist 300 MB pro Map und 15 Minuten für den ganzen
   Abgleich. Maps, die aus dem Manifest verschwinden, bleiben auf dem
   Server (im Dateimanager löschen).
+- prüft einmal pro Start (ab Egg v1.3.4), ob die `http://`-URL die
+  installierte Mod-pk3 mit `200` und **ohne Weiterleitung** ausliefert;
+  sonst nennt eine Zeile `WARNING: FastDL: plain-http check of … failed
+  (…)` die Antwort (z. B. `HTTP 301, redirect to https://…`).
 - **blockiert den Start nie:** ein nicht erreichbarer Webspace, eine
   falsche Prüfsumme oder eine ungültige URL erzeugen nur
   `WARNING: FastDL: …` in der Konsole.
@@ -361,9 +366,19 @@ Neue Maps kommen beim nächsten **Neustart** auf den Gameserver. Um eine
 eigene Map zu spielen, trag sie auch in die Rotation ein
 (`vanguard/local.cfg` oder, mit dem Profil `custom`, deine `mapcycle.cfg`).
 
-HTTPS funktioniert (ETLegacy-Clients nutzen libcurl mit TLS 1.2+ und
-folgen bis zu 5 Weiterleitungen), eine HTTP-zu-HTTPS-Weiterleitung auf dem
-Webspace stört also nicht.
+**Normales http, keine Weiterleitung (ab Egg v1.3.4).** ETLegacy-Clients
+laden über HTTPS (TLS 1.2+) und folgen Weiterleitungen, **ET-2.60b-Clients
+können beides nicht**: 2.60b bringt libcurl 7.12.2 ohne SSL mit und folgt
+keinen Weiterleitungen. Bei einer `https://`-URL oder einer `http://`-URL,
+die auf https weiterleitet, bekommt ein 2.60b-Spieler `wwwdl fail` und
+fällt auf den langsamen UDP-Download zurück; mit `sv_wwwDlDisconnected 1`
+endet der Download stattdessen mit einer Fehlermeldung. Deshalb gibt das
+Startskript dem Spiel immer die `http://`-Form von `FASTDL_URL`, auch wenn
+du `https://` einträgst (der Map-Abgleich selbst nutzt die URL wie
+eingetragen). Der Webspace muss normale http-Anfragen also mit der Datei
+beantworten, nicht mit einer Weiterleitung auf https: eine
+„HTTPS erzwingen“-Regel für diesen Host oder Ordner abschalten.
+`local.cfg` kann weiterhin eine andere `sv_wwwBaseURL` setzen.
 
 ## Match-Statistiken
 
@@ -467,6 +482,7 @@ die Bannliste ab (kein Download, nichts wird durchgesetzt).
 | Konsole: `WARNING: ban list: curl is missing` | Der Server läuft auf einem alten oder fremden Docker-Image. `ghcr.io/vanguardmod/gameserver:latest` verwenden. |
 | Konsole: `WARNING: FastDL: could not fetch …/etmain/maps.txt` | Der Webspace ist nicht erreichbar, die URL ist falsch oder `maps.txt` fehlt. Der Server startet trotzdem; die URL im Browser prüfen. |
 | Konsole: `WARNING: FastDL: … checksum mismatch` | `maps.txt` ist älter als die Map-Datei. `maps.txt` neu erzeugen, dann neu starten. |
+| Konsole: `WARNING: FastDL: plain-http check of … failed (HTTP 301, redirect to https://…)` | Der Webspace leitet normales http auf https weiter. ET-2.60b-Clients können dem nicht folgen (kein TLS, keine Weiterleitungen). Den FastDL-Host oder -Ordner über normales http ohne Weiterleitung ausliefern, dann neu starten. Stattdessen `HTTP 404`: die Mod-pk3 fehlt auf dem Webspace (siehe Aufbau oben). |
 | Spieler laden langsam, obwohl `FASTDL_URL` gesetzt ist | Die Datei fehlt auf dem Webspace unter genau diesem Namen (Groß-/Kleinschreibung!), deshalb ist der Client auf den UDP-Download zurückgefallen. |
 | `failed to load qagame` | Falsche Architektur oder beschädigte Installation: neu installieren. |
 | Bots joinen nicht | `OMNIBOT=auto` mit dem Profil `cup` heißt keine Bots. `OMNIBOT=1` setzen oder `fun` nehmen. |

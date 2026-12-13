@@ -70,6 +70,23 @@ Omni-bot keep logic); 1.3.3 was never tagged on its own, so updating to
 - The `VG_BANLIST` variable description says that the list is downloaded
   at every start and every 5 minutes.
 
+### Fixed
+
+- **FastDL works for ET 2.60b players again when `FASTDL_URL` is
+  https.** The start script wrote `FASTDL_URL` unchanged into
+  `sv_wwwBaseURL`. ET 2.60b clients ship libcurl 7.12.2 without SSL and do
+  not follow redirects, so with an https URL (or an http URL that
+  redirects to https) they reported `wwwdl fail` and fell back to the
+  slow UDP download, or got an error with `sv_wwwDlDisconnected 1`. The
+  game now always gets the `http://` form of the URL; the map sync keeps
+  the URL as entered. A HEAD request at every start checks that the http
+  URL serves the mod pk3 with 200 and no redirect, and otherwise prints
+  one warning (`plain-http check of … failed (…) - ET 2.60b clients
+  cannot download over https; FastDL must serve plain http without a
+  redirect`). The start script's comment that claimed HTTPS and redirects
+  work for every client now says this holds for ETLegacy clients only.
+  Tests: `tests/fastdl.sh` cases 12-15.
+
 ### Hinzugefügt (Deutsch)
 
 - **Der Server hält die globale VanguardMod-Bannliste aktuell.** Mit
@@ -133,6 +150,24 @@ Omni-bot keep logic); 1.3.3 was never tagged on its own, so updating to
 
 - Die Beschreibung der Variable `VG_BANLIST` nennt den Download bei jedem
   Start und alle 5 Minuten.
+
+### Behoben (Deutsch)
+
+- **FastDL funktioniert für ET-2.60b-Spieler wieder, wenn `FASTDL_URL`
+  https ist.** Das Startskript schrieb `FASTDL_URL` unverändert in
+  `sv_wwwBaseURL`. ET-2.60b-Clients bringen libcurl 7.12.2 ohne SSL mit
+  und folgen keinen Weiterleitungen; bei einer https-URL (oder einer
+  http-URL, die auf https weiterleitet) meldeten sie `wwwdl fail` und
+  fielen auf den langsamen UDP-Download zurück, mit
+  `sv_wwwDlDisconnected 1` bekamen sie eine Fehlermeldung. Das Spiel
+  bekommt jetzt immer die `http://`-Form der URL; der Map-Abgleich nutzt
+  die URL wie eingetragen. Eine HEAD-Anfrage bei jedem Start prüft, ob die
+  http-URL die Mod-pk3 mit 200 und ohne Weiterleitung ausliefert, und
+  schreibt sonst eine Warnung (`plain-http check of … failed (…) - ET
+  2.60b clients cannot download over https; FastDL must serve plain http
+  without a redirect`). Der Kommentar im Startskript, HTTPS und
+  Weiterleitungen funktionierten für alle Clients, sagt jetzt, dass das
+  nur für ETLegacy-Clients gilt. Tests: `tests/fastdl.sh` Fälle 12-15.
 
 ## [1.3.3] - 2026-12-13
 

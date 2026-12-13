@@ -260,7 +260,7 @@
         },
         {
             "name": "FastDL URL",
-            "description": "Optional web space for fast HTTP downloads, e.g. https://dl.example.com (it must hold vanguard/ and etmain/ folders). Clients then fetch missing pk3s from there instead of the slow in-game download, and at every start the server copies the custom maps listed in <URL>/etmain/maps.txt into etmain/. Empty = off. Problems only warn; the server always starts.",
+            "description": "Optional web space for fast HTTP downloads, e.g. https://dl.example.com (it must hold vanguard/ and etmain/ folders). The game always gets the http:// form (ET 2.60b clients have no TLS and follow no redirects), so it must also answer plain http without a redirect. Clients then fetch missing pk3s from there instead of the slow in-game download, and at every start the server copies the custom maps listed in <URL>/etmain/maps.txt into etmain/. Empty = off. Problems only warn; the server always starts.",
             "env_variable": "FASTDL_URL",
             "default_value": "",
             "user_viewable": true,
