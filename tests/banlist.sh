@@ -246,10 +246,13 @@ mklist 1002 | sed 's/$/\r/' > "$STUB/body"
 start VG_BANLIST=1
 check "CRLF list refused" has "not a complete VGBANLIST 1 file"
 check "file kept (CRLF)" test "$before" = "$(fileid)"
-mklist 1002 | head -n 5 > "$STUB/body"
+# Cut from a file, not from a pipe: "mklist | head" can kill mklist with
+# SIGPIPE, which pipefail + set -e turn into a test abort.
+mklist 1002 > "$WORK/full.txt"
+head -n 5 "$WORK/full.txt" > "$STUB/body"
 start VG_BANLIST=1
 check "truncated list refused" has "not a complete VGBANLIST 1 file"
-mklist 1002 | head -c -1 > "$STUB/body"
+head -c -1 "$WORK/full.txt" > "$STUB/body"
 start VG_BANLIST=1
 check "list without the final LF refused" has "not a complete VGBANLIST 1 file"
 mklist 1002 | sed '1s/.*/VGBANLIST 2/' > "$STUB/body"
@@ -258,7 +261,7 @@ check "other format version refused" has "not a complete VGBANLIST 1 file"
 mklist 01002 > "$STUB/body"
 start VG_BANLIST=1
 check "non-canonical serial refused" has "not a complete VGBANLIST 1 file"
-{ mklist 1002 | head -n 9; head -c 4194304 /dev/zero | tr '\0' 'x'; printf '\nsig %s\n' "$SIG"; } > "$STUB/body"
+{ head -n 9 "$WORK/full.txt"; head -c 4194304 /dev/zero | tr '\0' 'x'; printf '\nsig %s\n' "$SIG"; } > "$STUB/body"
 start VG_BANLIST=1
 check "list over 4 MiB refused" has "not a complete VGBANLIST 1 file"
 check "file kept (all malformed)" test "$before" = "$(fileid)"
@@ -356,7 +359,8 @@ real_start() {
     LOOP_PID=""
     local _
     for _ in $(seq 50); do
-        LOOP_PID="$(ps -o pid= --ppid "$(cat "$SRV/etlded.pid")" 2>/dev/null | tr -d ' ' | head -1)"
+        # awk, not head: it reads all of ps's output, so ps never gets SIGPIPE.
+        LOOP_PID="$(ps -o pid= --ppid "$(cat "$SRV/etlded.pid")" 2>/dev/null | awk 'NR == 1 {print $1}')"
         [ -n "$LOOP_PID" ] && break
         sleep 0.1
     done
