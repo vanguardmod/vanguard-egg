@@ -35,6 +35,38 @@ Omni-bot keep logic); 1.3.3 was never tagged on its own, so updating to
 
 ### Changed
 
+- **Auto-update only moves forward, by version instead of text order.**
+  The start script compared versions with `sort -V`, which orders text:
+  it put `v0.25.0-dev1` above `v0.25.0` (a server on a dev build never
+  moved on to the release) and could not say "not certain". The new
+  `vg_vercmp` orders versions like the version check on vanguardmod.com:
+  `-devN` is a pre-release below its release (numeric: `dev2` < `dev10`),
+  other pre-releases (`-rc1`) in natural order, a `-xN` build counts as its
+  release (`x3` < `x4`, above every pre-release of that release), a 4th
+  number part sorts between patches, `git describe` / `-dirty` builds are
+  newer than their base and otherwise not certain. Not certain or not
+  readable = no update (`cannot tell whether … - kept`). Tests: a table of
+  37 version pairs in `tests/autoupdate.sh`.
+- **An installed build that is not a plain public release is never
+  replaced by a public release automatically.** Anything after `X.Y.Z`
+  (`-x3`, `-dev2`, `-rc1`, a `git describe` tail) means the build was
+  installed on purpose (pinned, or with another egg); a newer public
+  release used to swap it for the plain build at the next restart. Now
+  the start logs one line, `auto-update: installed vA is a non-public
+  build; auto-update skipped (newest public: vB). Reinstall to switch to
+  the public build.`, and keeps it. Plain installs update as before.
+- **Own release line (`VG_REPO`).** With `VG_REPO` set to a repository
+  other than `vanguardmod/vanguard-mod` and its read-only token in
+  `VG_TOKEN` (the dev egg sets both), the auto-update follows only that
+  repository: the highest published release (pre-releases too with
+  `VG_PRERELEASE=1`, never drafts), through the token API like the dev
+  installer, the zip checked against GitHub's SHA-256. It never asks
+  `vanguardmod/vanguard-mod`. The token goes to curl as a header file
+  (never on a command line), is not sent on the redirect to GitHub's file
+  storage, and is removed from the environment before `etlded` starts.
+  Tests: `tests/autoupdate.sh` cases 24-30 against a fake private repo
+  that enforces the token.
+
 - The `VG_BANLIST` variable description says that the list is downloaded
   at every start and every 5 minutes.
 
@@ -63,6 +95,41 @@ Omni-bot keep logic); 1.3.3 was never tagged on its own, so updating to
   `tests/banlist.sh` (neu, CI).
 
 ### Geändert (Deutsch)
+
+- **Das Auto-Update geht nur vorwärts, nach Version statt nach
+  Textreihenfolge.** Das Startskript verglich Versionen mit `sort -V`, das
+  Text ordnet: es setzte `v0.25.0-dev1` über `v0.25.0` (ein Server auf
+  einem Dev-Build kam nie zum Release) und konnte nicht „unsicher“ sagen.
+  Das neue `vg_vercmp` ordnet wie die Versionsprüfung auf vanguardmod.com:
+  `-devN` ist ein Pre-Release unter seinem Release (numerisch: `dev2` <
+  `dev10`), andere Pre-Releases (`-rc1`) in natürlicher Reihenfolge, ein
+  `-xN`-Build zählt wie sein Release (`x3` < `x4`, über jedem Pre-Release
+  dieses Releases), ein 4. Zahlenteil liegt zwischen den Patches,
+  `git describe`-/`-dirty`-Builds sind neuer als ihre Basis und sonst
+  unsicher. Unsicher oder unlesbar = kein Update (`cannot tell whether …
+  - kept`). Tests: eine Tabelle mit 37 Versionspaaren in
+  `tests/autoupdate.sh`.
+- **Ein installierter Build, der kein normales öffentliches Release ist,
+  wird nie automatisch durch ein öffentliches Release ersetzt.** Alles
+  hinter `X.Y.Z` (`-x3`, `-dev2`, `-rc1`, ein `git describe`-Anhang)
+  heißt, der Build wurde bewusst installiert (festgelegt oder mit einem
+  anderen Egg); bisher tauschte ein neueres öffentliches Release ihn beim
+  nächsten Neustart gegen den normalen Build. Jetzt schreibt der Start
+  eine Zeile, `auto-update: installed vA is a non-public build;
+  auto-update skipped (newest public: vB). Reinstall to switch to the
+  public build.`, und behält ihn. Normale Installationen aktualisieren wie
+  bisher.
+- **Eigene Release-Linie (`VG_REPO`).** Ist `VG_REPO` ein anderes
+  Repository als `vanguardmod/vanguard-mod` und `VG_TOKEN` dessen
+  Nur-Lese-Token (das Dev-Egg setzt beides), folgt das Auto-Update nur
+  diesem Repository: dem höchsten veröffentlichten Release (mit
+  `VG_PRERELEASE=1` auch Pre-Releases, nie Entwürfe), über die Token-API
+  wie der Dev-Installer, das Zip gegen GitHubs SHA-256 geprüft. Es fragt
+  nie `vanguardmod/vanguard-mod`. Das Token geht als Header-Datei an curl
+  (nie auf eine Kommandozeile), wird bei der Weiterleitung zu GitHubs
+  Dateispeicher nicht mitgeschickt und vor dem Start von `etlded` aus der
+  Umgebung entfernt. Tests: `tests/autoupdate.sh` Fälle 24-30 gegen ein
+  nachgebautes privates Repository, das das Token verlangt.
 
 - Die Beschreibung der Variable `VG_BANLIST` nennt den Download bei jedem
   Start und alle 5 Minuten.

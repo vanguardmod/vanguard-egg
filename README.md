@@ -192,6 +192,29 @@ default) and `VG_VERSION=latest`, every start checks GitHub first:
   changed) - refreshing`). Without this a server kept the old pk3 while
   players downloaded the new one, and their game re-downloaded it forever.
   Servers installed with an older egg get this after one **Reinstall**.
+- **only forward, by version, not by text** (egg v1.3.4+): versions are
+  ordered like the version check on vanguardmod.com orders them.
+  `v0.25.0-dev3` is older than `v0.25.0`, `-dev2` is older than `-dev10`,
+  `v0.7.2.3` lies between `v0.7.2` and `v0.7.4`, and a `-xN` build counts
+  as its release (`v0.24.1-x3` = `v0.24.1`, `x3` < `x4`). A release that
+  is not newer is never installed (`installed … is newer than the latest
+  release … - kept`). When the order is not certain (a version it cannot
+  read), nothing changes (`cannot tell whether … is newer …`).
+- **a build that is not a plain public release stays** (egg v1.3.4+): when
+  the installed version has anything after `X.Y.Z` (`-x3`, `-dev2`,
+  `-rc1`, a `git describe` tail …), it was installed on purpose (pinned,
+  or with another egg), and a public release never replaces it on its
+  own. The console says `auto-update: installed v0.24.1-x3 is a
+  non-public build; auto-update skipped (newest public: v0.24.2).
+  Reinstall to switch to the public build.` A **Reinstall** installs the
+  public release; a server on a plain release (`v0.24.1`) updates as
+  before.
+- **own release line** (egg v1.3.4+, used by the dev egg): with `VG_REPO`
+  set to another repository and its read-only token in `VG_TOKEN`, the
+  update follows only the releases of that repository (the highest
+  version; pre-releases too with `VG_PRERELEASE=1`, drafts never) through
+  the GitHub API, and never looks at `vanguardmod/vanguard-mod`. The
+  token is not passed on to the game server process.
 - the replaced files move to **`.vg-previous/`** in the server folder (one
   version is kept). They leave `vanguard/` on purpose: an old pk3 there
   would still be on the pure server's search path.
@@ -414,6 +437,8 @@ list off (no download, nothing enforced).
 | Install log: `installer checksum mismatch` | The downloaded `install.sh` is not the one this egg was built with (proxy, damaged download, an egg file edited by hand or built from an unreleased commit). Use the `egg-vanguardmod.json` of a release and **Reinstall**. Never edit the checksum to "fix" it. |
 | Install log: `profile '…' not found` | The profile repository/ref has no such profile. Check `PROFILE_REF`. |
 | Console: `RCON_PASSWORD is empty` / `must have at least 8 characters` | Set the RCON password in the Startup tab. |
+| Console: `auto-update: installed … is a non-public build; auto-update skipped` | The installed build is not a plain public release (see [Updating](#updating)); the egg keeps it on purpose. **Reinstall** to switch to the public release, or keep it. |
+| Console: `auto-update: cannot tell whether … is newer than the installed …` | One of the two versions has a form the update cannot order, so it changes nothing. **Reinstall** to get the newest release. |
 | Console: `SERVER_PROFILE is 'cup' but 'fun' is installed` | You changed the profile; reinstall to apply it. |
 | Console: `INSTALLATION INCOMPLETE` or `vanguard-start.sh not found` | The last installation did not finish (often: disk full; it needs about 1 GB free while installing). Check the install log, free space or raise the disk limit, then **Reinstall**. |
 | Server stays "starting" | The panel waits for `Opening IP socket`. Check the console for an error above it; usually a port that is already in use. |
