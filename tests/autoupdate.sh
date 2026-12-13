@@ -192,8 +192,10 @@ printf 'etl_version=2.86.2\netl_arch=x86_64\nvanguard_version=v0.1.0\nprofile=fu
 
 start() {
     set +e
+    # VG_BANLIST=0: the ban-list download has its own test (tests/banlist.sh);
+    # this test must never contact vanguardmod.com.
     (cd "$SRV" && env -i PATH="$PATH" HOME="$WORK" RCON_PASSWORD=ci-test-password SERVER_PROFILE=fun \
-        VG_UPDATE_API="$URL/api" VG_UPDATE_GITHUB="$URL/gh" VG_UPDATE_CODELOAD="$URL/codeload" \
+        VG_UPDATE_API="$URL/api" VG_UPDATE_GITHUB="$URL/gh" VG_UPDATE_CODELOAD="$URL/codeload" VG_BANLIST=0 \
         "$@" bash ./vanguard-start.sh) > "$WORK/out.txt" 2>&1
     RC=$?
     set -e

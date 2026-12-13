@@ -100,9 +100,11 @@ URL="http://127.0.0.1:$PORT"
 start() {
     set +e
     # AUTO_UPDATE=0: these tests are about FastDL; tests/autoupdate.sh
-    # covers the update, and this must never contact GitHub.
+    # covers the update, and this must never contact GitHub. VG_BANLIST=0
+    # likewise: tests/banlist.sh covers the ban-list download, and this must
+    # never contact vanguardmod.com.
     (cd "$SRV" && env -i PATH="${TEST_PATH:-$PATH}" HOME="$WORK" RCON_PASSWORD=ci-test-password AUTO_UPDATE=0 \
-        SERVER_PROFILE=fun "$@" bash ./vanguard-start.sh) > "$WORK/out.txt" 2>&1
+        VG_BANLIST=0 SERVER_PROFILE=fun "$@" bash ./vanguard-start.sh) > "$WORK/out.txt" 2>&1
     RC=$?
     set -e
 }

@@ -93,10 +93,13 @@ EOF
 chmod +x "$FAKE"
 
 # run_start [ENV...]: one start with the stub engine, output in out.txt.
+# VG_BANLIST=0 here and in real_start: the ban-list download has its own
+# test (tests/banlist.sh), must not contact vanguardmod.com from here, and
+# its refresh loop would be a second child of etlded next to the shipper.
 run_start() {
     rm -f "$SRV"/etlded.* "$SRV"/fake.* "$SRV/stats-shipper.log"
     (cd "$SRV" && env -i PATH="$PATH" HOME="$WORK" RCON_PASSWORD=ci-test-password-1 \
-        AUTO_UPDATE=0 SERVER_PORT=27960 "$@" ./vanguard-start.sh > "$WORK/out.txt" 2>&1) || true
+        AUTO_UPDATE=0 VG_BANLIST=0 SERVER_PORT=27960 "$@" ./vanguard-start.sh > "$WORK/out.txt" 2>&1) || true
 }
 # wait_for FILE: the background shipper may need a moment to write.
 wait_for() { local _; for _ in $(seq 50); do [ -s "$1" ] && return 0; sleep 0.1; done; return 1; }
@@ -143,7 +146,7 @@ else
         rm -f "$SRV"/etlded.* "$SRV/stats-shipper.log"
         mkfifo "$WORK/stdin.$1"
         (cd "$SRV" && exec env -i PATH="$PATH" HOME="$WORK" RCON_PASSWORD=ci-test-password-1 AUTO_UPDATE=0 \
-            SERVER_PORT=27960 STUB_MODE=wait STATS_BIN="$REAL_SHIPPER" STATS_KEY="$KEY" \
+            VG_BANLIST=0 SERVER_PORT=27960 STUB_MODE=wait STATS_BIN="$REAL_SHIPPER" STATS_KEY="$KEY" \
             STATS_URL="http://127.0.0.1:9" setsid ./vanguard-start.sh < "$WORK/stdin.$1" > "$WORK/out.txt" 2>&1) &
         START_PID=$!
         PIDS+=("$START_PID")

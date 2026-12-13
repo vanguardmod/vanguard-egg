@@ -42,6 +42,7 @@ What the egg does:
 - [Pinning versions](#pinning-versions)
 - [FastDL (fast downloads)](#fastdl-fast-downloads)
 - [Match stats](#match-stats)
+- [Global ban list](#global-ban-list)
 - [Troubleshooting](#troubleshooting)
 - [The Docker image](#the-docker-image)
 - [Development](#development)
@@ -133,10 +134,11 @@ Then, in the server's **Startup** tab:
 | `AUTO_UPDATE` | `1` | `1` = install a newer VanguardMod release and refresh the profile files at every start (only with `VG_VERSION=latest`), see [Updating](#updating); `0` = only on Reinstall |
 | `HUNK_MEGS` | `256` | Engine memory pool in MB (admin-only) |
 | `PUBLIC_SERVER` | `1` | `1` = listed on the master servers, `0` = unlisted |
-| `VG_BANLIST` | `1` | Refuse players on the project's signed global ban list (no key needed) |
+| `VG_BANLIST` | `1` | Refuse players on the VanguardMod global ban list (no key needed); the server downloads the signed list at every start and every 5 minutes, see [Global ban list](#global-ban-list). `0` = off |
 | `FASTDL_URL` | *(empty)* | Web space for fast HTTP downloads, e.g. `https://dl.example.com`; also syncs custom maps, see [FastDL](#fastdl-fast-downloads) |
 | `STATS_KEY` | *(empty)* | Server key `vgm_…` with the ability `matches.submit` from vanguardmod.com; sends finished matches to the website, see [Match stats](#match-stats). Empty = off |
 | `STATS_URL` | `https://vanguardmod.com` | Hidden: website that receives the match stats (https only) |
+| `VG_BANLIST_URL` | `https://vanguardmod.com/api/v1/banlist` | Hidden: where the signed global ban list is downloaded from (https only; change only for a test site) |
 | `ETL_ARCH` | `auto` | Hidden: force `x86_64` or `aarch64` |
 | `ETL_DOWNLOAD_URL` | *(empty)* | Hidden: direct URL of an ETLegacy `.tar.gz`, bypasses the etlegacy.com lookup |
 | `PROFILE_REPO`, `PROFILE_REF` | `vanguardmod/vanguard-tools`, `main` | Hidden: where the official profiles come from |
@@ -161,7 +163,8 @@ visible in the panel's file manager.
 | `vanguard/secrets.cfg` | egg | rewritten from the panel at every start |
 | `etmain/<map>.pk3` listed in the FastDL `maps.txt` | web space | downloaded/replaced at every start when missing or changed; never deleted |
 | `vanguard/local.cfg` | **you** | never touched |
-| `vanguard/vg_adminlevels.cfg`, `vg_admin.db`, `vanguardmod/`, `games.log` | **you** | never touched |
+| `vanguard/vanguardmod/banlist.txt` (+ `banlist.etag`, `banlist.last-modified`) | vanguardmod.com (with `VG_BANLIST=1`) | downloaded at every start and every 5 minutes; replaced only by a newer, complete list |
+| `vanguard/vg_adminlevels.cfg`, `vg_admin.db`, `vanguardmod/` (everything else in it), `games.log` | **you** | never touched |
 | everything with `SERVER_PROFILE=custom` | **you** | never touched |
 
 Config order: `server.cfg` runs `profile.cfg` → `secrets.cfg` (panel values) →
@@ -361,6 +364,45 @@ website only print a warning; the game server always starts. Details,
 data format and troubleshooting: the stats-shipper README and the manual
 (appendix "Server Tools", "Match stats").
 
+## Global ban list
+
+With **`VG_BANLIST=1`** (the default) the server refuses players who are on
+the VanguardMod global ban list, and since egg v1.3.4 it also keeps that
+list current by itself. No key or account is needed: the list is public
+and signed.
+
+How it works:
+
+- The mod does not download anything. It checks the signed file
+  `vanguard/vanguardmod/banlist.txt` (Ed25519 signature, expiry date and a
+  serial number that may never go backwards) at every map start and again
+  within about a minute after the file changes; listed players are refused
+  at connect, and players who are already on the server when they get
+  listed are dropped with the normal ban message.
+- `vanguard-start.sh` downloads the list from `VG_BANLIST_URL` (default
+  `https://vanguardmod.com/api/v1/banlist`) **once before the server
+  starts**, so the first map already has it, and then **every 5 minutes**
+  in a background loop. A newly published list therefore reaches the
+  server within about 6 minutes, without a map change or restart.
+- An unchanged list costs one small request (conditional GET with the
+  `ETag` / `Last-Modified` stored next to the file). The file is replaced
+  only when the server sends a complete `VGBANLIST 1` file with a serial
+  at least as new as the one on disk, and only by an atomic rename, so the
+  mod never sees half a file.
+- Any problem (website down, timeout, an error page, a broken or older
+  list) keeps the file already on disk and prints one line. The game
+  server always starts.
+- The loop ends together with the server (`quit`, crash or the panel's
+  stop). It never writes into the console: the first result appears as
+  `[vanguard-start] banlist: …` at start, everything after that goes to
+  `banlist-fetch.log` in the server directory (one line per change, with a
+  UTC time stamp).
+
+Check it in the console: `[vanguard-start] banlist: updated to serial …`
+at start, and the rcon command `vg_banlist_status` shows the serial and
+the number of entries the server enforces. `VG_BANLIST=0` turns the ban
+list off (no download, nothing enforced).
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -376,6 +418,9 @@ data format and troubleshooting: the stats-shipper README and the manual
 | Console: `INSTALLATION INCOMPLETE` or `vanguard-start.sh not found` | The last installation did not finish (often: disk full; it needs about 1 GB free while installing). Check the install log, free space or raise the disk limit, then **Reinstall**. |
 | Server stays "starting" | The panel waits for `Opening IP socket`. Check the console for an error above it; usually a port that is already in use. |
 | Clients cannot connect | The allocation must be reachable over **UDP**. |
+| Console: `banlist: fetch failed (…) - current file kept` | vanguardmod.com could not be reached, timed out or answered with an error. The server keeps the list it has and retries every 5 minutes; `banlist-fetch.log` shows when it works again. Check outbound HTTPS from the node. |
+| Console: `WARNING: ban list: no list on disk yet` | The very first download failed, so no list is enforced yet. It is retried every 5 minutes; nothing else to do once the node can reach vanguardmod.com. |
+| Console: `WARNING: ban list: curl is missing` | The server runs on an old or foreign Docker image. Use `ghcr.io/vanguardmod/gameserver:latest`. |
 | Console: `WARNING: FastDL: could not fetch …/etmain/maps.txt` | The web space is down, the URL is wrong or `maps.txt` is missing. The server starts anyway; check the URL in a browser. |
 | Console: `WARNING: FastDL: … checksum mismatch` | `maps.txt` is older than the map file. Regenerate `maps.txt`, then restart. |
 | Players download slowly although `FASTDL_URL` is set | The file is missing on the web space under exactly that name (case!), so the client fell back to the UDP download. |
@@ -430,6 +475,7 @@ tests/fastdl.sh         FastDL tests of the start script (local HTTP server)
 tests/autoupdate.sh     auto-update tests of the start script (fake GitHub)
 tests/bootstrap.sh      bootstrap tests: panel storage limit, verify, mismatch, download error
 tests/stats.sh          match-stats tests of the start script (stubs; REAL_SHIPPER=binary adds the stop cases)
+tests/banlist.sh        global ban list fetch tests of the start script (stub curl + a local HTTPS server)
 tools/fastdl-manifest.sh writes etmain/maps.txt on a FastDL web space
 docker/                 the runtime image
 ```
