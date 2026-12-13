@@ -358,8 +358,16 @@ mod_update() {
             mvlog "$f" "$VG/$name" || exit 1
         done
         # 3. Omni-bot: new runtime and scripts, but the admin's et/user and
-        #    et/logs move over into the new tree.
-        if [ -d "$stage/omni-bot" ]; then
+        #    et/logs move over into the new tree. Only when the release
+        #    brings a COMPLETE runtime (this server's bot library
+        #    omnibot_et.<arch>.so, global_scripts/ and et/), the same rule
+        #    as the installer's omnibot_prepare: a release without one
+        #    (VanguardMod v0.25.0-dev2/-dev3 shipped none) must not swap a
+        #    working runtime for nothing. The installed one is then kept
+        #    and the console says so; its partial copy in the stage is
+        #    deleted with $UPD below.
+        if [ -f "$stage/omni-bot/omnibot_et.$arch.so" ] && [ -d "$stage/omni-bot/global_scripts" ] \
+                && [ -d "$stage/omni-bot/et" ]; then
             rm -rf "$stage/omni-bot/et/user" "$stage/omni-bot/et/logs"
             mkdir -p "$stage/omni-bot/et"
             for f in user logs; do
@@ -367,6 +375,8 @@ mod_update() {
             done
             if [ -d "$VG/omni-bot" ]; then mvlog "$VG/omni-bot" "$UPD/previous/omni-bot" || exit 1; fi
             mvlog "$stage/omni-bot" "$VG/omni-bot" || exit 1
+        else
+            upd_warn "release $latest has no complete Omni-bot runtime (omnibot_et.$arch.so, global_scripts/, et/) - keeping the installed vanguard/omni-bot/"
         fi
     ) || rc=$?
     if [ "$rc" -ne 0 ]; then
@@ -763,6 +773,303 @@ if [ -n "$FASTDL_BASE" ]; then
     ( set +e; fastdl_sync ) || fastdl_warn "map sync stopped unexpectedly - starting with the maps already present"
 fi
 
+# --- Global ban list -----------------------------------------------------------
+# The mod enforces the VanguardMod global ban list when vg_banlist is 1
+# (VG_BANLIST, written to secrets.cfg above), but it does NOT download the
+# list: it verifies the signed file <fs_homepath>/<fs_game>/vanguardmod/
+# banlist.txt (here: vanguard/vanguardmod/banlist.txt) at every map start
+# and re-reads it within about a minute whenever the file changes, dropping
+# players who are newly listed. Up to egg 1.3.3 nothing put that file on an
+# egg server, so the list stayed empty and banned players could join.
+#
+# With VG_BANLIST=1 this section now:
+#   - fetches the list once BEFORE etlded starts (bounded by curl's 20 s
+#     timeout), so the first map already enforces the newest list
+#   - starts a background loop that fetches it again every
+#     VG_BANLIST_INTERVAL seconds (default 300, i.e. new bans reach the
+#     server within about 6 minutes). Conditional GET: an unchanged list
+#     costs one small "304 Not Modified" answer
+#   - the loop watches this script's PID, which after the "exec" at the end
+#     IS etlded's PID: it ends within 5 s after etlded ("quit", crash), and a
+#     stop signal from tini (-g) ends it together with the process group.
+#     Its stdin is /dev/null (it never eats console commands meant for
+#     etlded) and its status lines go to banlist-fetch.log (one line per
+#     change of status), never into the panel console
+# Every problem only warns and keeps the file already on disk: a website
+# outage must never keep the game server offline, and must never take away
+# a list the server already has. The mod verifies the signature itself.
+#
+# VG_BANLIST_URL (hidden egg variable): where the list comes from, https
+# only. VG_BANLIST_INTERVAL is not an egg variable: an override for admins
+# who run this script by hand (60 s minimum). VG_BANLIST_MIN_INTERVAL is a
+# test hook (tests/banlist.sh), like the VG_UPDATE_* URLs above.
+
+# >>> banlist-fetch shared block >>>
+# Fetch the VanguardMod global ban list (a signed "VGBANLIST 1" file) and
+# install it atomically where the mod reads it. This block is kept
+# BYTE-IDENTICAL in three places; change all of them together:
+#   - egg/vanguard-start.sh       vanguardmod/vanguard-egg (Pterodactyl egg)
+#   - egg/vanguard-start.sh       the dev egg (same file)
+#   - banlist/fetch-banlist.sh    vanguardmod/vanguard-tools (cron/systemd)
+# The tests of each repo pin the block's SHA-256, so an edit in one copy
+# fails CI until the pinned value (and the other copies) are updated.
+#
+# Why the shell checks only the SHAPE and not the signature: the mod
+# verifies the Ed25519 signature, the expiry and the serial (rollback
+# guard) itself, at map start and whenever the file changes; the image has
+# no tool to verify Ed25519. The shape check only makes sure that an error
+# page, a captive-portal answer or a truncated download never replaces a
+# good list on disk.
+#
+# Needs: bash 4+, curl, coreutils (head, tail, wc, mv), cmp, grep, sed.
+
+BANLIST_DEFAULT_URL="https://vanguardmod.com/api/v1/banlist"
+# The mod refuses lists larger than 4 MiB (VG_BL_MAX_BYTES), so a bigger
+# answer is never useful; curl stops at this size too.
+BANLIST_MAX_BYTES=4194304
+
+# banlist_url_ok URL: true for a plain https:// URL. The value comes from an
+# environment variable; quotes, spaces and control characters must never
+# reach curl's arguments, and plain http is refused (the answer decides who
+# can play, so it must come over TLS even though the mod checks the
+# signature).
+banlist_url_ok() {
+    printf '%s' "$1" | LC_ALL=C grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/+=?&-]*)?$'
+}
+
+# banlist_serial FILE: print the serial of a list file (line 2, "serial N",
+# canonical decimal: no leading zero, at most 20 digits), or nothing.
+banlist_serial() {
+    sed -n -E '2s/^serial (0|[1-9][0-9]{0,19})$/\1/p' "$1" 2>/dev/null
+}
+
+# banlist_serial_lt A B: true when serial A is smaller than serial B. Both
+# are canonical decimals (see banlist_serial), so the longer one is bigger
+# and equal lengths compare as text. Shell arithmetic would overflow at
+# 2^63, the contract allows up to 2^64-1.
+banlist_serial_lt() {
+    if [ "${#1}" -ne "${#2}" ]; then
+        [ "${#1}" -lt "${#2}" ]
+        return
+    fi
+    [[ "$1" < "$2" ]]
+}
+
+# banlist_shape_ok FILE: true when FILE looks like a complete "VGBANLIST 1"
+# file: 1..4 MiB, no CR byte, first line "VGBANLIST 1", line 2 a serial,
+# last line "sig <88 base64 chars>" ending in LF.
+banlist_shape_ok() {
+    local f="$1" size
+    size=$(( $(wc -c 2>/dev/null < "$f" || echo 0) ))
+    [ "$size" -gt 0 ] && [ "$size" -le "$BANLIST_MAX_BYTES" ] || return 1
+    if LC_ALL=C grep -q $'\r' "$f"; then return 1; fi
+    [ "$(head -n1 "$f")" = "VGBANLIST 1" ] || return 1
+    [ -n "$(banlist_serial "$f")" ] || return 1
+    tail -n1 "$f" | LC_ALL=C grep -Eqx 'sig [A-Za-z0-9+/]{86}==' || return 1
+    # $(...) drops a trailing LF: empty output = the file ends with LF.
+    [ -z "$(tail -c1 "$f")" ]
+}
+
+# banlist_validators HEADERS: set BL_ETAG and BL_LASTMOD from the response
+# headers curl wrote (-D). After a redirect the file holds several
+# responses; a status line starts a new one, so only the final answer's
+# validators count. Values with control characters or over 200 bytes are
+# dropped (they are sent back as request headers next time).
+banlist_validators() {
+    local line name value
+    BL_ETAG=""
+    BL_LASTMOD=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        case "$line" in
+            HTTP/*) BL_ETAG=""; BL_LASTMOD=""; continue ;;
+            *:*) ;;
+            *) continue ;;
+        esac
+        name="${line%%:*}"
+        value="${line#*:}"
+        value="${value#"${value%%[! ]*}"}"
+        if ! printf '%s' "$value" | LC_ALL=C grep -Eqx '[[:print:]]{1,200}'; then
+            continue
+        fi
+        case "${name,,}" in
+            etag) BL_ETAG="$value" ;;
+            last-modified) BL_LASTMOD="$value" ;;
+        esac
+    done < "$1"
+}
+
+# banlist_fetch FILE URL: one conditional download of the list into FILE.
+# Prints ONE short status line and returns
+#   0  FILE was replaced by a newer list
+#   1  nothing to do (304 Not Modified, or the same bytes again)
+#   2  a problem; the current FILE is kept untouched
+# Rules:
+#   - temp files live in FILE's directory, so the final mv is an atomic
+#     rename: the mod never reads a half-written list
+#   - FILE is only rewritten when the bytes differ, so its size and mtime
+#     change only on a real change (the mod re-reads the file when they do)
+#   - an answer with a LOWER serial than the file on disk is refused: the
+#     mod would ignore it as a rollback, and after the next map change the
+#     server would have no list at all
+#   - conditional GET: the ETag / Last-Modified of the last accepted answer
+#     are stored next to FILE (<name>.etag, <name>.last-modified) and sent
+#     back (If-None-Match / If-Modified-Since), so an unchanged list costs
+#     one small 304 answer
+banlist_fetch() {
+    local dest="$1" url="$2" dir base tmp hdr code rc=0 serial cur why
+    local -a args
+    dir="$(dirname "$dest")"
+    base="${dest%.txt}"
+    if ! mkdir -p "$dir" 2>/dev/null; then
+        echo "banlist: cannot create $dir - current file kept"
+        return 2
+    fi
+    # Leftovers of a fetch that was killed mid-way (server stopped during
+    # a download); an hour is far longer than any fetch can take.
+    find "$dir" -maxdepth 1 -name '.banlist-fetch.*' -mmin +60 -delete 2>/dev/null || true
+    tmp="$dir/.banlist-fetch.$BASHPID.part"
+    hdr="$dir/.banlist-fetch.$BASHPID.hdr"
+    # --proto/--proto-redir: https only, also after a redirect. No --fail:
+    # the status code is read with -w so 304 and errors can be told apart.
+    args=(-sS --proto '=https' --proto-redir '=https' --max-redirs 3
+          --connect-timeout 10 --max-time 20 --max-filesize "$BANLIST_MAX_BYTES"
+          -A "vanguardmod-banlist-fetch/1" -D "$hdr" -o "$tmp" -w '%{http_code}')
+    # Validators only when there is a file they describe: a 304 without a
+    # file would leave the server without a list.
+    if [ -s "$dest" ]; then
+        if [ -s "$base.etag" ]; then
+            args+=(-H "If-None-Match: $(head -n1 "$base.etag")")
+        fi
+        if [ -s "$base.last-modified" ]; then
+            args+=(-H "If-Modified-Since: $(head -n1 "$base.last-modified")")
+        fi
+    fi
+    code="$(curl "${args[@]}" "$url" 2>/dev/null)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        rm -f "$tmp" "$hdr"
+        case "$rc" in
+            6|7) why="server not reachable" ;;
+            28) why="timed out" ;;
+            35|51|58|60) why="TLS error $rc" ;;
+            63) why="answer larger than 4 MiB" ;;
+            *) why="curl error $rc" ;;
+        esac
+        echo "banlist: fetch failed ($why) - current file kept"
+        return 2
+    fi
+    case "$code" in
+        200) ;;
+        304)
+            rm -f "$tmp" "$hdr"
+            echo "banlist: not modified"
+            return 1 ;;
+        *)
+            rm -f "$tmp" "$hdr"
+            echo "banlist: fetch failed (HTTP $code) - current file kept"
+            return 2 ;;
+    esac
+    if ! banlist_shape_ok "$tmp"; then
+        rm -f "$tmp" "$hdr"
+        echo "banlist: the answer is not a complete VGBANLIST 1 file - current file kept"
+        return 2
+    fi
+    serial="$(banlist_serial "$tmp")"
+    cur=""
+    if [ -f "$dest" ]; then cur="$(banlist_serial "$dest")"; fi
+    if [ -n "$cur" ] && banlist_serial_lt "$serial" "$cur"; then
+        rm -f "$tmp" "$hdr"
+        echo "banlist: the server sent serial $serial, older than serial $cur on disk - current file kept"
+        return 2
+    fi
+    banlist_validators "$hdr"
+    rm -f "$hdr"
+    if [ -f "$dest" ] && cmp -s "$tmp" "$dest"; then
+        rm -f "$tmp"
+        rc=1
+    elif mv -f "$tmp" "$dest"; then
+        rc=0
+    else
+        rm -f "$tmp"
+        echo "banlist: cannot replace $dest - current file kept"
+        return 2
+    fi
+    # Remember the validators of the answer now on disk (or forget stale
+    # ones the server no longer sends). Small files, written in place: a
+    # broken one only costs one full download next time.
+    if [ -n "$BL_ETAG" ]; then printf '%s\n' "$BL_ETAG" > "$base.etag"; else rm -f "$base.etag"; fi
+    if [ -n "$BL_LASTMOD" ]; then printf '%s\n' "$BL_LASTMOD" > "$base.last-modified"; else rm -f "$base.last-modified"; fi
+    if [ "$rc" -eq 0 ]; then
+        echo "banlist: updated to serial $serial"
+    else
+        echo "banlist: unchanged (serial $serial)"
+    fi
+    return "$rc"
+}
+
+# banlist_loop PID FILE URL INTERVAL: fetch every INTERVAL seconds (plus a
+# small random delay, so servers restarted together do not all ask at the
+# same second) for as long as process PID lives. Logs a status line only
+# when it differs from the previous one (with a UTC time stamp), so a long
+# outage or a stream of "not modified" answers writes one line, not one
+# per round. Waits in steps of at most 5 s and checks PID after each, so
+# it ends within seconds after the server; it reads nothing from stdin.
+banlist_loop() {
+    local pid="$1" dest="$2" url="$3" interval="$4" step=5 waited jitter line last=""
+    if [ "$interval" -lt "$step" ]; then step="$interval"; fi
+    while :; do
+        jitter=$(( RANDOM % (interval / 10 + 1) ))
+        waited=0
+        while [ "$waited" -lt $(( interval + jitter )) ]; do
+            kill -0 "$pid" 2>/dev/null || return 0
+            sleep "$step"
+            waited=$(( waited + step ))
+        done
+        kill -0 "$pid" 2>/dev/null || return 0
+        line="$(banlist_fetch "$dest" "$url")"
+        if [ "$line" != "$last" ]; then
+            printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$line"
+            last="$line"
+        fi
+    done
+}
+# <<< banlist-fetch shared block <<<
+
+banlist_warn() { log "WARNING: ban list: $*"; }
+BANLIST_FILE="$VG/vanguardmod/banlist.txt"
+BANLIST_URL="${VG_BANLIST_URL:-$BANLIST_DEFAULT_URL}"
+BANLIST_INTERVAL="${VG_BANLIST_INTERVAL:-300}"
+BANLIST_MIN_INTERVAL="${VG_BANLIST_MIN_INTERVAL:-60}"
+BANLIST_LOOP=0
+if [ "$VG_BANLIST" = "1" ]; then
+    # A broken URL must not switch the list off (banned players would get
+    # in): fall back to the official one and say so.
+    if ! banlist_url_ok "$BANLIST_URL"; then
+        banlist_warn "VG_BANLIST_URL '$(cfg_text "$BANLIST_URL")' is not a plain https:// URL - using $BANLIST_DEFAULT_URL"
+        BANLIST_URL="$BANLIST_DEFAULT_URL"
+    fi
+    is_int "$BANLIST_MIN_INTERVAL" || BANLIST_MIN_INTERVAL=60
+    if ! is_int "$BANLIST_INTERVAL"; then
+        banlist_warn "VG_BANLIST_INTERVAL '$(cfg_text "$BANLIST_INTERVAL")' is not a number - using 300"
+        BANLIST_INTERVAL=300
+    elif [ "$BANLIST_INTERVAL" -lt "$BANLIST_MIN_INTERVAL" ]; then
+        BANLIST_INTERVAL="$BANLIST_MIN_INTERVAL"
+    elif [ "$BANLIST_INTERVAL" -gt 86400 ]; then
+        BANLIST_INTERVAL=86400
+    fi
+    if ! command -v curl >/dev/null 2>&1; then
+        banlist_warn "curl is missing in this Docker image - the list is not updated (use ghcr.io/vanguardmod/gameserver:latest)"
+    else
+        # Subshell with set +e, like the FastDL sync: nothing in here may
+        # stop the start.
+        log "$( (set +e; banlist_fetch "$BANLIST_FILE" "$BANLIST_URL") )"
+        if [ ! -s "$BANLIST_FILE" ]; then
+            banlist_warn "no list on disk yet - listed players are not refused until a fetch succeeds (retried every ${BANLIST_INTERVAL}s)"
+        fi
+        BANLIST_LOOP=1
+    fi
+fi
+
 # --- Command line ----------------------------------------------------------------
 # dedicated 2 = internet server (announced to the master servers),
 # 1 = LAN only (not listed; used by CI).
@@ -829,6 +1136,14 @@ ARGS+=(+exec server.cfg)
 # then continues from there with "nextmap").
 if [ -n "$MAP" ]; then
     ARGS+=(+map "$MAP")
+fi
+
+# Ban-list refresh loop (see "Global ban list" above). Started last, right
+# before the exec, so $$ is about to become etlded's PID.
+if [ "$BANLIST_LOOP" = "1" ]; then
+    log "ban list: refreshed every ${BANLIST_INTERVAL}s from $BANLIST_URL (log: banlist-fetch.log)"
+    ( set +e; banlist_loop "$$" "$BANLIST_FILE" "$BANLIST_URL" "$BANLIST_INTERVAL" ) \
+        >"$DIR/banlist-fetch.log" 2>&1 </dev/null &
 fi
 
 log "starting etlded on UDP port $SERVER_PORT (profile $INSTALLED_PROFILE)"

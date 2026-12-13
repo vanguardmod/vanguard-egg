@@ -50,7 +50,7 @@ jobs:
         run: bash tests/bootstrap.sh
       # shellcheck is preinstalled on GitHub's Ubuntu runners.
       - name: shellcheck
-        run: shellcheck -S warning egg/install.sh egg/bootstrap.sh egg/vanguard-start.sh docker/entrypoint.sh tests/smoke.sh tests/bootstrap.sh tests/fastdl.sh tests/autoupdate.sh tests/stats.sh tools/fastdl-manifest.sh
+        run: shellcheck -S warning egg/install.sh egg/bootstrap.sh egg/vanguard-start.sh docker/entrypoint.sh tests/smoke.sh tests/bootstrap.sh tests/fastdl.sh tests/autoupdate.sh tests/omnibot.sh tests/stats.sh tests/banlist.sh tools/fastdl-manifest.sh
       - name: Python syntax
         run: python3 -m py_compile tools/*.py tests/*.py
       # FastDL (egg-v1.1.0): manifest sync, bad checksum, path traversal,
@@ -64,12 +64,26 @@ jobs:
       # custom profile.
       - name: Auto-update start-script tests
         run: bash tests/autoupdate.sh
+      # Installer Omni-bot step (egg-v1.3.3): the installed runtime is only
+      # replaced when the new server zip brings a complete one; a release
+      # without omni-bot/ (VanguardMod v0.25.0-dev2/-dev3) must not delete
+      # the bots. Runs the shipped omnibot_prepare against fixtures; seconds.
+      - name: Installer Omni-bot tests
+        run: bash tests/omnibot.sh
       # Stats wiring with stubs (egg-v1.2.0): the shipper starts only with a
       # valid STATS_KEY, the key never reaches a command line or etlded.
       # The lifecycle cases with the real binary run in the smoke job,
       # where the freshly built image provides it.
       - name: Match-stats start-script tests
         run: bash tests/stats.sh
+      # Global ban list (egg-v1.3.4): the start script downloads the signed
+      # list before etlded starts and every 5 minutes; good / unchanged / 304 /
+      # error / malformed / older-serial answers, the refresh loop's lifecycle
+      # (ends after "quit" and on a group signal) and the block shared with
+      # vanguard-tools. Stub curl + a local HTTPS server (openssl and python3
+      # are preinstalled on the runner); seconds.
+      - name: Global ban list start-script tests
+        run: bash tests/banlist.sh
 
   smoke:
     name: Smoke ${{ matrix.arch }} / ETL ${{ matrix.etl }}

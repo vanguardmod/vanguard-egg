@@ -240,12 +240,22 @@
         },
         {
             "name": "Global ban list",
-            "description": "1 = refuse players on the project's signed global ban list (recommended, no key needed); 0 = off.",
+            "description": "1 = refuse players on the VanguardMod global ban list (recommended, no key needed): the server downloads the signed list at every start and every 5 minutes, and the mod drops newly listed players within about a minute; 0 = off.",
             "env_variable": "VG_BANLIST",
             "default_value": "1",
             "user_viewable": true,
             "user_editable": true,
             "rules": "required|string|in:0,1",
+            "field_type": "text"
+        },
+        {
+            "name": "Ban list URL",
+            "description": "Where the signed global ban list is downloaded from (https only). Change only for a test site.",
+            "env_variable": "VG_BANLIST_URL",
+            "default_value": "https://vanguardmod.com/api/v1/banlist",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "required|string|url|starts_with:https://|max:200",
             "field_type": "text"
         },
         {

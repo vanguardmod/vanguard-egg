@@ -6,6 +6,105 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.4] - unreleased
+
+This release also contains everything listed under 1.3.3 below (the
+Omni-bot keep logic); 1.3.3 was never tagged on its own, so updating to
+1.3.4 brings both.
+
+### Added
+
+- **The server keeps the VanguardMod global ban list current.** With
+  `VG_BANLIST=1` (the default) the mod refuses listed players, but it only
+  reads the signed file `vanguard/vanguardmod/banlist.txt` and does not
+  download it; nothing put that file on an egg server, so the list stayed
+  empty and banned players could join. `vanguard-start.sh` now downloads
+  the list from `VG_BANLIST_URL` (new hidden variable, default
+  `https://vanguardmod.com/api/v1/banlist`) once before `etlded` starts and
+  then every 5 minutes in a background loop; the mod re-reads the file
+  within about a minute after it changes and drops newly listed players,
+  so no map change or restart is needed. Conditional GET (`ETag` /
+  `Last-Modified` stored next to the file), https only, 20 s timeout,
+  4 MiB cap. The file is replaced only by a complete `VGBANLIST 1` file
+  whose serial is not older than the one on disk, only when the bytes
+  differ, and only by an atomic rename. Every problem keeps the current
+  file and prints one line; the server always starts. The loop ends with
+  `etlded` (it watches its PID; a stop signal ends it with the process
+  group), never reads the console's stdin and logs to `banlist-fetch.log`
+  (one line per change of status). Tests: `tests/banlist.sh` (new, CI).
+
+### Changed
+
+- The `VG_BANLIST` variable description says that the list is downloaded
+  at every start and every 5 minutes.
+
+### Hinzugefügt (Deutsch)
+
+- **Der Server hält die globale VanguardMod-Bannliste aktuell.** Mit
+  `VG_BANLIST=1` (Standard) weist die Mod gelistete Spieler ab, liest aber
+  nur die signierte Datei `vanguard/vanguardmod/banlist.txt` und lädt sie
+  nicht selbst herunter; nichts hat diese Datei auf einen Egg-Server
+  gelegt, die Liste blieb also leer und gebannte Spieler kamen auf den
+  Server. `vanguard-start.sh` lädt die Liste jetzt von `VG_BANLIST_URL`
+  (neue versteckte Variable, Standard
+  `https://vanguardmod.com/api/v1/banlist`) einmal vor dem Start von
+  `etlded` und danach alle 5 Minuten in einer Hintergrundschleife; die Mod
+  liest die Datei innerhalb von etwa einer Minute nach einer Änderung neu
+  und wirft neu gelistete Spieler vom Server, ohne Mapwechsel oder
+  Neustart. Bedingtes GET (`ETag` / `Last-Modified` neben der Datei
+  gespeichert), nur https, 20 s Zeitlimit, höchstens 4 MiB. Die Datei wird
+  nur durch eine vollständige `VGBANLIST 1`-Datei ersetzt, deren
+  Seriennummer nicht älter ist als die vorhandene, nur wenn sich der Inhalt
+  unterscheidet, und nur per atomarem Umbenennen. Jedes Problem behält die
+  vorhandene Datei und schreibt eine Zeile; der Server startet immer. Die
+  Schleife endet mit `etlded` (sie beobachtet dessen PID; ein Stopp-Signal
+  beendet sie mit der Prozessgruppe), liest nie die Konsolen-Eingabe und
+  schreibt nach `banlist-fetch.log` (eine Zeile pro Statuswechsel). Tests:
+  `tests/banlist.sh` (neu, CI).
+
+### Geändert (Deutsch)
+
+- Die Beschreibung der Variable `VG_BANLIST` nennt den Download bei jedem
+  Start und alle 5 Minuten.
+
+## [1.3.3] - 2026-12-13
+
+### Fixed
+
+- **A release without Omni-bot no longer deletes the bots.** The
+  installer emptied `vanguard/omni-bot/` (keeping `et/user/` and
+  `et/logs/`) before it knew whether the new server zip brings a runtime.
+  Two VanguardMod dev builds were published without `vanguard/omni-bot/`,
+  and a **Reinstall** left the server without bots (`Omni-bot: Looking
+  for .../omnibot_et.x86_64.so, not found`, `Unable to Initialize
+  Omni-Bot`). The runtime is now replaced only when the package carries a
+  complete one (the bot library of the server's architecture,
+  `global_scripts/` and `et/`); otherwise the installed runtime is kept
+  and the install log says so with a `WARNING`. The verification summary
+  shows the bot library as `[OK]` or `[WARN]` (a missing one does not fail
+  the install: the `cup` profile runs without bots). The start-time
+  auto-update follows the same rule (`WARNING: auto-update: release ...
+  has no complete Omni-bot runtime`). Tests: `tests/omnibot.sh` (new, the
+  installer's step) and `tests/autoupdate.sh` cases 17-19.
+- `tests/bootstrap.sh`: the "old layout" check (the full installer cut at
+  65,535 bytes) asked for `bash -n` to fail, which only depended on where
+  the cut lands; with the larger installer it lands in a plain word and
+  parses. It now checks that the cut loses the installer's end.
+
+### Behoben (Deutsch)
+
+- **Ein Release ohne Omni-bot löscht die Bots nicht mehr.** Der Installer
+  leerte `vanguard/omni-bot/` (außer `et/user/` und `et/logs/`), bevor er
+  wusste, ob die neue Server-ZIP eine Laufzeit mitbringt. Zwei
+  VanguardMod-Dev-Builds erschienen ohne `vanguard/omni-bot/`, und eine
+  **Neuinstallation** hinterließ den Server ohne Bots. Die Laufzeit wird
+  jetzt nur ersetzt, wenn das Paket eine vollständige enthält
+  (Bot-Bibliothek der Server-Architektur, `global_scripts/` und `et/`);
+  sonst bleibt die installierte, und das Installationslog meldet das mit
+  `WARNING`. Die Zusammenfassung zeigt die Bot-Bibliothek als `[OK]` oder
+  `[WARN]` (eine fehlende lässt die Installation nicht scheitern). Das
+  Auto-Update beim Start folgt derselben Regel.
+
 ## [1.3.2] - 2026-12-12
 
 ### Fixed

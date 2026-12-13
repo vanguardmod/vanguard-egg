@@ -44,6 +44,7 @@ Was das Egg macht:
 - [Versionen festlegen](#versionen-festlegen)
 - [FastDL (schnelle Downloads)](#fastdl-schnelle-downloads)
 - [Match-Statistiken](#match-statistiken)
+- [Globale Bannliste](#globale-bannliste)
 - [Fehlersuche](#fehlersuche)
 - [Das Docker-Image](#das-docker-image)
 - [Entwicklung](#entwicklung)
@@ -137,10 +138,11 @@ Danach im Tab **Startup** des Servers:
 | `AUTO_UPDATE` | `1` | `1` = bei jedem Start ein neueres VanguardMod-Release installieren und die Profildateien auffrischen (nur mit `VG_VERSION=latest`), siehe [Aktualisieren](#aktualisieren); `0` = nur bei Neuinstallation |
 | `HUNK_MEGS` | `256` | Speicherpool der Engine in MB (nur Admin) |
 | `PUBLIC_SERVER` | `1` | `1` = auf den Masterservern gelistet, `0` = nicht gelistet |
-| `VG_BANLIST` | `1` | Spieler auf der signierten globalen Bannliste des Projekts abweisen (kein Schlüssel nötig) |
+| `VG_BANLIST` | `1` | Spieler auf der globalen VanguardMod-Bannliste abweisen (kein Schlüssel nötig); der Server lädt die signierte Liste bei jedem Start und alle 5 Minuten, siehe [Globale Bannliste](#globale-bannliste). `0` = aus |
 | `FASTDL_URL` | *(leer)* | Webspace für schnelle HTTP-Downloads, z. B. `https://dl.example.com`; gleicht auch eigene Maps ab, siehe [FastDL](#fastdl-schnelle-downloads) |
 | `STATS_KEY` | *(leer)* | Server-Schlüssel `vgm_…` mit der Fähigkeit `matches.submit` von vanguardmod.com; schickt beendete Matches an die Website, siehe [Match-Statistiken](#match-statistiken). Leer = aus |
 | `STATS_URL` | `https://vanguardmod.com` | Versteckt: Website, die die Match-Statistiken empfängt (nur https) |
+| `VG_BANLIST_URL` | `https://vanguardmod.com/api/v1/banlist` | Versteckt: Quelle der signierten globalen Bannliste (nur https; nur für eine Testseite ändern) |
 | `ETL_ARCH` | `auto` | Versteckt: `x86_64` oder `aarch64` erzwingen |
 | `ETL_DOWNLOAD_URL` | *(leer)* | Versteckt: direkte URL eines ETLegacy-`.tar.gz`, umgeht die Suche auf etlegacy.com |
 | `PROFILE_REPO`, `PROFILE_REF` | `vanguardmod/vanguard-tools`, `main` | Versteckt: Quelle der offiziellen Profile |
@@ -160,12 +162,14 @@ im Dateimanager des Panels sichtbar.
 |---|---|---|
 | `etlded`, `etmain/*.cfg` | Egg | ersetzt |
 | `etmain/pak0-2.pk3` | Egg | behalten, wenn die Prüfsumme stimmt |
-| `vanguard/qagame*`, `tvgame*`, `vanguard_v*.pk3`, `omni-bot/` | Egg | ersetzt (altes pk3 entfernt) |
+| `vanguard/qagame*`, `tvgame*`, `vanguard_v*.pk3` | Egg | ersetzt (altes pk3 entfernt) |
+| `vanguard/omni-bot/` (außer `et/user/`, `et/logs/`) | Egg | ersetzt, wenn das Release eine vollständige Omni-bot-Laufzeit enthält, sonst behalten (ab Egg v1.3.3, Warnung im Installationslog) |
 | `vanguard/server.cfg`, `profile.cfg`, `mapcycle.cfg`, `omni-bot.cfg`, `maps/*.vgfun` | Egg (Profil) | ersetzt, außer bei `custom` |
 | `vanguard/secrets.cfg` | Egg | bei jedem Start aus dem Panel neu geschrieben |
 | `etmain/<map>.pk3` aus der FastDL-`maps.txt` | Webspace | bei jedem Start geladen/ersetzt, wenn sie fehlt oder abweicht; nie gelöscht |
 | `vanguard/local.cfg` | **dir** | nie angefasst |
-| `vanguard/vg_adminlevels.cfg`, `vg_admin.db`, `vanguardmod/`, `games.log` | **dir** | nie angefasst |
+| `vanguard/vanguardmod/banlist.txt` (+ `banlist.etag`, `banlist.last-modified`) | vanguardmod.com (mit `VG_BANLIST=1`) | bei jedem Start und alle 5 Minuten geladen; nur durch eine neuere, vollständige Liste ersetzt |
+| `vanguard/vg_adminlevels.cfg`, `vg_admin.db`, `vanguardmod/` (alles andere darin), `games.log` | **dir** | nie angefasst |
 | alles bei `SERVER_PROFILE=custom` | **dir** | nie angefasst |
 
 Reihenfolge: `server.cfg` führt `profile.cfg` → `secrets.cfg` (Panel-Werte) →
@@ -204,6 +208,14 @@ und `VG_VERSION=latest` prüft jeder Start zuerst GitHub:
   Commit hat. `custom` wird nie angefasst.
 - **nie angefasst:** `local.cfg`, `secrets.cfg`, `vg_adminlevels.cfg`,
   `vg_admin.db`, die Omni-bot-Einstellungen in `et/user/` und die Logs.
+- die **Omni-bot-Laufzeit wird nur durch eine vollständige ersetzt** (ab
+  Egg v1.3.3): fehlen einem Release die Bot-Bibliothek der
+  Server-Architektur (`omnibot_et.x86_64.so` / `omnibot_et.aarch64.so`),
+  `global_scripts/` oder `et/`, bleibt die installierte Laufzeit, und das
+  Log meldet `WARNING: auto-update: release ... has no complete Omni-bot
+  runtime`. Der Installer (Neuinstallation) hält sich an dieselbe Regel.
+  Warum: zwei VanguardMod-Dev-Builds erschienen ohne Omni-bot, und eine
+  Neuinstallation hat die Bots gelöscht.
 - **Fehler warnen nur** (GitHub nicht erreichbar oder Rate-Limit, falsche
   Prüfsumme, Platte voll): der Server startet mit der installierten
   Version. Die Prüfung bricht nach 3 s (Verbindung) / 8 s (gesamt) ab, ein
@@ -369,6 +381,46 @@ eine Warnung; der Spielserver startet immer. Details, Datenformat und
 Fehlersuche: das stats-shipper-README und das Handbuch (Anhang
 „Server-Tools“, „Match-Statistiken“).
 
+## Globale Bannliste
+
+Mit **`VG_BANLIST=1`** (Standard) weist der Server Spieler ab, die auf der
+globalen VanguardMod-Bannliste stehen, und seit Egg v1.3.4 hält er diese
+Liste auch selbst aktuell. Kein Schlüssel und kein Konto nötig: die Liste
+ist öffentlich und signiert.
+
+So funktioniert es:
+
+- Die Mod lädt selbst nichts herunter. Sie prüft die signierte Datei
+  `vanguard/vanguardmod/banlist.txt` (Ed25519-Signatur, Ablaufdatum und
+  eine Seriennummer, die nie zurückgehen darf) bei jedem Mapstart und
+  erneut innerhalb von etwa einer Minute, nachdem sich die Datei geändert
+  hat; gelistete Spieler werden beim Verbinden abgewiesen, und Spieler, die
+  schon auf dem Server sind, wenn sie gelistet werden, fliegen mit der
+  normalen Bann-Meldung.
+- `vanguard-start.sh` lädt die Liste von `VG_BANLIST_URL` (Standard
+  `https://vanguardmod.com/api/v1/banlist`) **einmal vor dem Serverstart**,
+  damit schon die erste Map sie hat, und danach **alle 5 Minuten** in einer
+  Hintergrundschleife. Eine neu veröffentlichte Liste erreicht den Server
+  damit in etwa 6 Minuten, ohne Mapwechsel oder Neustart.
+- Eine unveränderte Liste kostet eine kleine Anfrage (bedingtes GET mit
+  dem neben der Datei gespeicherten `ETag` / `Last-Modified`). Die Datei
+  wird nur ersetzt, wenn der Server eine vollständige `VGBANLIST 1`-Datei
+  mit einer mindestens so neuen Seriennummer schickt, und nur per atomarem
+  Umbenennen, sodass die Mod nie eine halbe Datei sieht.
+- Jedes Problem (Website nicht erreichbar, Zeitüberschreitung, eine
+  Fehlerseite, eine kaputte oder ältere Liste) behält die vorhandene Datei
+  und schreibt eine Zeile. Der Spielserver startet immer.
+- Die Schleife endet mit dem Server (`quit`, Absturz oder Stopp im Panel).
+  Sie schreibt nie in die Konsole: das erste Ergebnis steht beim Start als
+  `[vanguard-start] banlist: …` da, alles danach geht nach
+  `banlist-fetch.log` im Serververzeichnis (eine Zeile pro Änderung, mit
+  UTC-Zeitstempel).
+
+Prüfen: in der Konsole `[vanguard-start] banlist: updated to serial …`
+beim Start, und der rcon-Befehl `vg_banlist_status` zeigt Seriennummer und
+Anzahl der Einträge, die der Server durchsetzt. `VG_BANLIST=0` schaltet
+die Bannliste ab (kein Download, nichts wird durchgesetzt).
+
 ## Fehlersuche
 
 | Symptom | Lösung |
@@ -384,11 +436,15 @@ Fehlersuche: das stats-shipper-README und das Handbuch (Anhang
 | Konsole: `INSTALLATION INCOMPLETE` oder `vanguard-start.sh not found` | Die letzte Installation ist nicht fertig geworden (oft: Speicher voll; während der Installation braucht sie etwa 1 GB frei). Installationslog prüfen, Platz schaffen oder das Disk-Limit erhöhen, dann **neu installieren**. |
 | Server bleibt auf "starting" | Das Panel wartet auf `Opening IP socket`. In der Konsole den Fehler davor suchen; meist ist der Port schon belegt. |
 | Clients können nicht verbinden | Die Allocation muss per **UDP** erreichbar sein. |
+| Konsole: `banlist: fetch failed (…) - current file kept` | vanguardmod.com war nicht erreichbar, zu langsam oder hat mit einem Fehler geantwortet. Der Server behält seine Liste und versucht es alle 5 Minuten erneut; `banlist-fetch.log` zeigt, wann es wieder klappt. Ausgehendes HTTPS des Nodes prüfen. |
+| Konsole: `WARNING: ban list: no list on disk yet` | Schon der allererste Download ist fehlgeschlagen, es wird also noch keine Liste durchgesetzt. Alle 5 Minuten neuer Versuch; sonst nichts zu tun, sobald der Node vanguardmod.com erreicht. |
+| Konsole: `WARNING: ban list: curl is missing` | Der Server läuft auf einem alten oder fremden Docker-Image. `ghcr.io/vanguardmod/gameserver:latest` verwenden. |
 | Konsole: `WARNING: FastDL: could not fetch …/etmain/maps.txt` | Der Webspace ist nicht erreichbar, die URL ist falsch oder `maps.txt` fehlt. Der Server startet trotzdem; die URL im Browser prüfen. |
 | Konsole: `WARNING: FastDL: … checksum mismatch` | `maps.txt` ist älter als die Map-Datei. `maps.txt` neu erzeugen, dann neu starten. |
 | Spieler laden langsam, obwohl `FASTDL_URL` gesetzt ist | Die Datei fehlt auf dem Webspace unter genau diesem Namen (Groß-/Kleinschreibung!), deshalb ist der Client auf den UDP-Download zurückgefallen. |
 | `failed to load qagame` | Falsche Architektur oder beschädigte Installation: neu installieren. |
 | Bots joinen nicht | `OMNIBOT=auto` mit dem Profil `cup` heißt keine Bots. `OMNIBOT=1` setzen oder `fun` nehmen. |
+| Serverlog `Omni-bot: Looking for .../omnibot_et.x86_64.so, not found` / `Unable to Initialize Omni-Bot`; Installationslog `WARNING: ... no complete Omni-bot runtime` oder `[WARN] vanguard/omni-bot/... missing` | Das installierte VanguardMod-Release hat keine Omni-bot-Laufzeit, und vorher war auch keine installiert. Mit Egg v1.3.2 oder älter hat eine Neuinstallation mit so einem Release auch eine funktionierende gelöscht. Egg auf v1.3.3 oder neuer aktualisieren und mit einem Release **neu installieren**, das `vanguard/omni-bot/` enthält (jedes reguläre Release). |
 | `GeoIP: Error opening database GeoIP.dat` | Harmlos (keine Länderflaggen). Der Installer lädt die Datei; neu installieren, falls der Mirror nicht erreichbar war. |
 | Deine `custom`-Einstellungen werden nach einem Mapwechsel überschrieben | ETLegacys `g_customConfig` (Standard `defaultpublic`) lädt bei jedem Mapstart eine `.config`-Datei. `set g_customConfig ""` in deine `server.cfg` schreiben (die angelegte hat es, die offiziellen Profile auch). |
 

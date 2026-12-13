@@ -166,6 +166,18 @@ esac
 expect_cvar refereePassword ci-referee-pw
 expect_cvar sv_privatePassword ci-private-pw
 if [ "$(cvar sv_hostname)" = "^7Vanguard^1Mod ^7CI $PROFILE" ]; then ok "panel SERVER_NAME applied"; else bad "sv_hostname not from the panel"; fi
+# Global ban list (egg-v1.3.4): with VG_BANLIST=1 the start script fetched
+# the list before etlded started and started the refresh loop. The result
+# depends on vanguardmod.com (a 404 until the website serves the URL), so
+# only the attempt and the loop are asserted; the real image proves curl,
+# https and the paths work. What the mod enforces is printed for the log.
+if grep -q '^\[vanguard-start\] banlist: ' "$LOG"; then
+    ok "ban list fetched before start ($(grep -m1 '^\[vanguard-start\] banlist: ' "$LOG" | cut -c18-))"
+else
+    bad "no ban list fetch line in the console"
+fi
+if grep -q 'ban list: refreshed every 300s' "$LOG"; then ok "ban list refresh loop started"; else bad "no ban list refresh loop"; fi
+echo "  [info] vg_bl=$(cvar vg_bl)"
 
 # 5. stop like the panel: "quit" on stdin
 echo quit >&9

@@ -22,8 +22,8 @@
 #   1. panel storage      -> the egg's script is far below 65,535 bytes, cutting
 #                            it at 65,535 bytes changes nothing, bash -n passes
 #                            on exactly that text; the old layout (installer
-#                            embedded) is cut and fails bash -n exactly like
-#                            the panel did, and validate-egg.py refuses it
+#                            embedded) is cut and loses the installer's end,
+#                            as in the panel, and validate-egg.py refuses it
 #   2. real installer     -> downloaded, verified, executed: it writes the
 #                            embedded vanguard-start.sh byte-identical, and an
 #                            invalid SERVER_PROFILE stops it in ITS step
@@ -117,7 +117,15 @@ check "pins its own release" grep -q '^EGG_VERSION="'"$(cat "$ROOT/egg/VERSION")
 # would have caught the bug.
 head -c 65535 "$WWW/install.sh" > "$WORK/oldcut.sh"
 check "old layout: installer is over the limit" [ "$(wc -c < "$WWW/install.sh")" -gt 65535 ]
-check "old layout: cut text fails bash -n" bash -c '! bash -n "$1" 2>/dev/null' _ "$WORK/oldcut.sh"
+# The cut must lose the installer's end. Whether `bash -n` also fails
+# depends on where byte 65,535 lands: egg-v1.2.0/1.3.0 were cut inside a
+# quoted string ("unexpected EOF"), but a cut at a line break or inside a
+# plain word parses fine and the panel would RUN half the installer -
+# just as broken. Since egg-v1.3.3 (bigger installer) the cut lands in a
+# plain word, so the content-independent check is "the end is missing";
+# the old "bash -n fails" check only held by chance of the cut position.
+check "old layout: the cut text loses the installer's end" \
+    bash -c '! cmp -s "$1" "$2" && ! grep -qxF -- "$(tail -n 1 "$2")" "$1"' _ "$WORK/oldcut.sh" "$WWW/install.sh"
 python3 - "$ROOT/egg-vanguardmod.json" "$WWW/install.sh" "$WORK/old-egg.json" <<'EOF'
 import json, sys
 egg = json.load(open(sys.argv[1]))

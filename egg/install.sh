@@ -136,6 +136,51 @@ fetch_text() {
         --max-time 60 -A "$UA" "$1"
 }
 
+# omnibot_prepare PKG: decide what happens to vanguard/omni-bot before the
+# unpacked package (PKG = its vanguard/ directory) is copied over
+# ./vanguard. Two cases:
+#   * the package carries a COMPLETE Omni-bot runtime (the bot library
+#     this server's qagame loads, omnibot_et.<arch>.so, plus
+#     global_scripts/ and et/): the installed runtime and scripts are
+#     removed, keeping et/user/ (bot settings) and et/logs/, which
+#     vanguard-start.sh or the admin own; the copy then brings the new one.
+#   * otherwise the installed omni-bot/ is KEPT as it is, the package's
+#     partial omni-bot/ (if any) is dropped so nothing half is merged into
+#     it, and the install log says so with a WARNING.
+# Why: the eggs used to wipe omni-bot/ unconditionally and rely on the
+# package to bring a new one. The VanguardMod dev builds v0.25.0-dev2 and
+# -dev3 were published without omni-bot/, and a Reinstall deleted the
+# bots ("Omni-bot: Looking for .../omnibot_et.x86_64.so, not found").
+# Keeping a working older runtime is better than none: the bot interface
+# changes rarely, and the next complete release replaces it. A missing
+# runtime never fails the install (servers without bots, e.g. the cup
+# profile, do not need it); the verification summary shows a WARN line.
+# Always returns 0.
+omnibot_prepare() {
+    local pkg="$1/omni-bot" lib="omnibot_et.${ETL_ARCH}.so" missing=""
+    [ -f "$pkg/$lib" ] || missing="$missing omni-bot/$lib"
+    [ -d "$pkg/global_scripts" ] || missing="$missing omni-bot/global_scripts/"
+    [ -d "$pkg/et" ] || missing="$missing omni-bot/et/"
+    if [ -z "$missing" ]; then
+        if [ -d vanguard/omni-bot ]; then
+            find vanguard/omni-bot -mindepth 1 -maxdepth 1 ! -name et -exec rm -rf {} +
+            if [ -d vanguard/omni-bot/et ]; then
+                find vanguard/omni-bot/et -mindepth 1 -maxdepth 1 ! -name user ! -name logs -exec rm -rf {} +
+            fi
+        fi
+        log "Omni-bot: installing the runtime from the package ($lib)"
+        return 0
+    fi
+    log "WARNING: the VanguardMod ${VG_TAG} server zip has no complete Omni-bot runtime (missing:${missing})."
+    rm -rf "$pkg"
+    if [ -f "vanguard/omni-bot/$lib" ]; then
+        log "WARNING: keeping the Omni-bot runtime already installed in vanguard/omni-bot/ - bots keep working, but it may be older than this VanguardMod build. Reinstall again once a release with Omni-bot is published."
+    else
+        log "WARNING: no Omni-bot runtime is installed either - bots will NOT load (server log: \"Unable to Initialize Omni-Bot\"). Reinstall once a release with Omni-bot is published."
+    fi
+    return 0
+}
+
 # ensure_tools: the parkervcp installer image ships curl/unzip/tar, but a
 # host may point the egg at another installer image. Install what is
 # missing instead of failing late with "command not found".
@@ -375,14 +420,10 @@ mkdir -p vanguard
 # backfill) belongs to that release too and must go with it.
 rm -f vanguard/vanguard_v*.pk3 vanguard/zzz_vanguard_modules_*.pk3 vanguard/qagame* vanguard/tvgame* \
       vanguard/cgame* vanguard/ui.* vanguard/ui_* vanguard/description.txt
-# Omni-bot: replace the runtime and scripts but keep et/user/ (bot settings)
-# and et/logs/, which vanguard-start.sh or the admin own.
-if [ -d vanguard/omni-bot ]; then
-    find vanguard/omni-bot -mindepth 1 -maxdepth 1 ! -name et -exec rm -rf {} +
-    if [ -d vanguard/omni-bot/et ]; then
-        find vanguard/omni-bot/et -mindepth 1 -maxdepth 1 ! -name user ! -name logs -exec rm -rf {} +
-    fi
-fi
+# Omni-bot: replace the runtime and scripts (keeping et/user/ and et/logs/)
+# ONLY when the package brings a complete runtime; otherwise keep the
+# installed one and warn. See omnibot_prepare for why.
+omnibot_prepare "$WORK/vg/vanguard"
 cp -a "$WORK/vg/vanguard/." ./vanguard/
 mkdir -p licenses/vanguard
 for f in LICENSE COPYING.txt NOTICE COPYRIGHT; do
@@ -546,6 +587,14 @@ check "vanguard/qagame.mp.${ETL_ARCH}.so" test -f "vanguard/qagame.mp.${ETL_ARCH
 # compgen -G prints the matches; only its exit status matters here.
 has_pk3() { compgen -G "vanguard/vanguard_v*.pk3" >/dev/null; }
 check "VanguardMod pk3 ($VG_TAG)" has_pk3
+# Bots: not required to start (the cup profile runs without them), so a
+# missing bot library is a WARN line, not a failed install. It names the
+# exact file qagame looks for, the same path as the server log message.
+if [ -f "vanguard/omni-bot/omnibot_et.${ETL_ARCH}.so" ]; then
+    log "  [OK]   vanguard/omni-bot/omnibot_et.${ETL_ARCH}.so (bots)"
+else
+    log "  [WARN] vanguard/omni-bot/omnibot_et.${ETL_ARCH}.so missing - bots will not load"
+fi
 check "vanguard/server.cfg (profile $SERVER_PROFILE)" test -f vanguard/server.cfg
 for pak in pak0 pak1 pak2; do
     check "etmain/${pak}.pk3" test -f "etmain/${pak}.pk3"
