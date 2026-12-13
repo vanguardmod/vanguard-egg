@@ -27,7 +27,8 @@
 # stats" below). etlded stays the process the panel controls.
 #
 # FastDL (egg-v1.1.0): with FASTDL_URL set, clients download missing pk3s
-# over HTTP(S) from that web space instead of the slow UDP download, and
+# over HTTP from that web space instead of the slow UDP download (always
+# plain http for the game, see "FastDL" below), and
 # the custom maps listed in <FASTDL_URL>/etmain/maps.txt are copied into
 # etmain/ before the server starts (section "FastDL" below). Every FastDL
 # problem only warns: a web space that is down must never keep the game
@@ -768,8 +769,19 @@ fi
 # How ETLegacy uses it (src/server/sv_client.c, SV_SetupDownloadFile): a
 # client that misses a pk3 asks the game server for e.g.
 # "etmain/mymap.pk3"; with sv_wwwDownload 1 the server answers with the URL
-# "<sv_wwwBaseURL>/etmain/mymap.pk3" and the client fetches it with libcurl
-# (HTTPS with TLS 1.2+, up to 5 redirects followed). The game server must
+# "<sv_wwwBaseURL>/etmain/mymap.pk3" and the client fetches it with libcurl.
+# Only ETLegacy clients speak HTTPS (TLS 1.2+) and follow up to 5 redirects.
+# ET 2.60b clients do neither: 2.60b ships libcurl 7.12.2 built without SSL
+# (Enemy-Territory source: SConscript.curl "--without-ssl", src/wolf.vcproj
+# with curl's Makefile.vc6) and never sets CURLOPT_FOLLOWLOCATION
+# (dl_main_curl.c). Given an https URL, or an http URL that answers with a
+# redirect, a 2.60b client reports "wwwdl fail" and falls back to the slow
+# UDP download - or, with sv_wwwDlDisconnected 1 (below), ends with an
+# error. So the game always gets sv_wwwBaseURL as http:// (egg 1.3.4), also
+# when FASTDL_URL is https; the egg's own map sync keeps using FASTDL_URL
+# as given. fastdl_http_check (below) asks the http URL once per start
+# whether it answers 200 without a redirect and warns when it does not.
+# The game server must
 # hold the SAME file itself (it sends the file size and the pure checksums),
 # so the web space and every game server need identical copies; the map
 # sync below keeps them identical. The mod pk3 is already here (installer)
@@ -781,6 +793,7 @@ fi
 #   sv_wwwDownload 1        redirect downloads to the web space
 #   sv_wwwBaseURL           FASTDL_URL without a trailing slash (ETL adds
 #                           the "/" itself; "//" in a path breaks some hosts)
+#                           and with http:// instead of https:// (2.60b)
 #   sv_wwwDlDisconnected 1  the client DISCONNECTS for the HTTP download
 #                           and reconnects by itself when it is done (once
 #                           per file). Was 0 up to egg v1.2.0, which broke
@@ -822,6 +835,8 @@ FASTDL_MAX_FILES="${FASTDL_MAX_FILES:-500}"       # manifest entries considered
 FASTDL_FILE_TIMEOUT="${FASTDL_FILE_TIMEOUT:-300}" # seconds per map download
 FASTDL_BUDGET="${FASTDL_BUDGET:-900}"             # seconds for the whole sync
 FASTDL_BASE=""
+# FASTDL_BASE with http:// for the game cvar (see above); "" = FastDL off.
+FASTDL_GAME_URL=""
 
 # fastdl_warn: one prefix for every FastDL problem, easy to find in the
 # console.
@@ -837,6 +852,7 @@ if [ -n "$FASTDL_URL" ]; then
     while [ "${candidate%/}" != "$candidate" ]; do candidate="${candidate%/}"; done
     if printf '%s' "$candidate" | LC_ALL=C grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/+-]*)?$'; then
         FASTDL_BASE="$candidate"
+        FASTDL_GAME_URL="http://${candidate#*://}"
     else
         fastdl_warn "FASTDL_URL '$(cfg_text "$FASTDL_URL")' is not a plain http(s):// URL - FastDL disabled"
     fi
@@ -876,7 +892,7 @@ fi
         if [ -n "$FASTDL_BASE" ]; then
             echo "set sv_allowDownload \"1\""
             echo "set sv_wwwDownload \"1\""
-            echo "set sv_wwwBaseURL \"$FASTDL_BASE\""
+            echo "set sv_wwwBaseURL \"$FASTDL_GAME_URL\""
             # 1 = disconnect while downloading, see the FastDL header above.
             echo "set sv_wwwDlDisconnected \"1\""
         fi
@@ -1039,8 +1055,39 @@ fastdl_sync() {
     log "FastDL: map sync done ($n listed, $got installed or updated, $skipped skipped)"
 }
 
+# fastdl_http_check: one HEAD request for a file every new player needs
+# (the installed mod pk3; without one, the manifest) at the http:// URL the
+# game hands out. Only 200 means an ET 2.60b client can download it; a
+# redirect (typically http -> https), an error or no answer gets ONE
+# warning. curl does not follow the redirect here (no -L): the client
+# would not either. Never stops the start.
+fastdl_http_check() {
+    local f probe=etmain/maps.txt code loc
+    command -v curl >/dev/null 2>&1 || return 0   # fastdl_sync warns about it
+    for f in "$VG"/vanguard_v*.pk3; do
+        if [ -f "$f" ]; then probe="vanguard/${f##*/}"; break; fi
+    done
+    read -r code loc < <(curl -sS -o /dev/null -I --proto '=http' --connect-timeout 5 --max-time 10 \
+        -A "vanguardmod-pterodactyl-start" -w '%{http_code} %{redirect_url}\n' \
+        "$FASTDL_GAME_URL/$probe" 2>/dev/null) || true
+    if [ "${code:-000}" = 200 ]; then
+        log "FastDL: $FASTDL_GAME_URL/$probe answers over plain http"
+        return 0
+    fi
+    case "${code:-000}" in
+        000) code="no answer" ;;
+        *)   code="HTTP $code${loc:+, redirect to $loc}" ;;
+    esac
+    fastdl_warn "plain-http check of $FASTDL_GAME_URL/$probe failed ($code) - ET 2.60b clients cannot download over https; FastDL must serve plain http without a redirect"
+}
+
 if [ -n "$FASTDL_BASE" ]; then
-    log "FastDL: clients download from $FASTDL_BASE"
+    if [ "$FASTDL_GAME_URL" = "$FASTDL_BASE" ]; then
+        log "FastDL: clients download from $FASTDL_GAME_URL"
+    else
+        log "FastDL: clients download from $FASTDL_GAME_URL (plain http for ET 2.60b; the map sync uses $FASTDL_BASE)"
+    fi
+    ( set +e; fastdl_http_check ) || true
     # Subshell with set +e: whatever goes wrong inside (a full disk, an
     # unexpected error), the start continues. The function already turns
     # every expected problem into a warning; this is the safety net for

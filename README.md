@@ -135,7 +135,7 @@ Then, in the server's **Startup** tab:
 | `HUNK_MEGS` | `256` | Engine memory pool in MB (admin-only) |
 | `PUBLIC_SERVER` | `1` | `1` = listed on the master servers, `0` = unlisted |
 | `VG_BANLIST` | `1` | Refuse players on the VanguardMod global ban list (no key needed); the server downloads the signed list at every start and every 5 minutes, see [Global ban list](#global-ban-list). `0` = off |
-| `FASTDL_URL` | *(empty)* | Web space for fast HTTP downloads, e.g. `https://dl.example.com`; also syncs custom maps, see [FastDL](#fastdl-fast-downloads) |
+| `FASTDL_URL` | *(empty)* | Web space for fast HTTP downloads, e.g. `https://dl.example.com`; the game is always given its `http://` form (ET 2.60b clients), so the web space must also answer over plain http without a redirect; also syncs custom maps, see [FastDL](#fastdl-fast-downloads) |
 | `STATS_KEY` | *(empty)* | Server key `vgm_…` with the ability `matches.submit` from vanguardmod.com; sends finished matches to the website, see [Match stats](#match-stats). Empty = off |
 | `STATS_URL` | `https://vanguardmod.com` | Hidden: website that receives the match stats (https only) |
 | `VG_BANLIST_URL` | `https://vanguardmod.com/api/v1/banlist` | Hidden: where the signed global ban list is downloaded from (https only; change only for a test site) |
@@ -287,7 +287,7 @@ Pinned versions only change when you change them and reinstall.
 Players who miss a pk3 (a new VanguardMod version, a custom map) normally
 download it from the game server itself, over UDP at a few hundred KB/s.
 With **FastDL** the game server sends them to a web space instead, and
-they download over HTTP(S) at full speed. Since egg v1.1.0 one variable
+they download over HTTP at full speed. Since egg v1.1.0 one variable
 switches it on: **`FASTDL_URL`**, e.g. `https://dl.example.com`.
 
 **Web space layout.** ETLegacy asks for `<FASTDL_URL>/<folder>/<file>`,
@@ -302,7 +302,8 @@ exactly as the file is named on the game server (case-sensitive):
 **What the start script does when `FASTDL_URL` is set:**
 
 - writes `sv_allowDownload 1`, `sv_wwwDownload 1`, `sv_wwwBaseURL` (the URL
-  without a trailing `/`) and `sv_wwwDlDisconnected 1` into
+  without a trailing `/`, **always with `http://`**, see below) and
+  `sv_wwwDlDisconnected 1` into
   `vanguard/secrets.cfg`; `local.cfg` can override each of them.
   `sv_wwwDlDisconnected 1` (since egg v1.3.0, before: `0`) makes the
   player leave the server while the download runs and reconnect by
@@ -321,6 +322,10 @@ exactly as the file is named on the game server (case-sensitive):
   refused, the limit is 300 MB per map and 15 minutes for the whole sync.
   Maps removed from the manifest stay on the server (delete them in the
   file manager).
+- checks once per start (egg v1.3.4+) that the `http://` URL serves the
+  installed mod pk3 with `200` and **no redirect**; otherwise one
+  `WARNING: FastDL: plain-http check of … failed (…)` names the answer
+  (for example `HTTP 301, redirect to https://…`).
 - **never blocks the start:** an unreachable web space, a bad checksum or
   an invalid URL only prints `WARNING: FastDL: …` in the console.
 
@@ -346,8 +351,18 @@ New maps reach the game server on its next **restart**. To play a custom
 map, also add it to the rotation (`vanguard/local.cfg` or, with the
 `custom` profile, your `mapcycle.cfg`).
 
-HTTPS works (ETLegacy clients use libcurl with TLS 1.2+ and follow up to 5
-redirects), so an HTTP-to-HTTPS redirect on the web space is fine.
+**Plain http, no redirect (egg v1.3.4+).** ETLegacy clients download over
+HTTPS (TLS 1.2+) and follow redirects, but **ET 2.60b clients do neither**:
+2.60b ships libcurl 7.12.2 built without SSL and does not follow
+redirects. Given an `https://` URL, or an `http://` URL that redirects to
+https, a 2.60b player gets `wwwdl fail` and falls back to the slow UDP
+download; with `sv_wwwDlDisconnected 1` the download ends with an error
+instead. So the start script always hands the game the `http://` form of
+`FASTDL_URL`, even when you enter `https://` (the map sync itself keeps
+using the URL as entered). The web space must therefore answer plain
+http requests with the file, not with a redirect to https: switch off a
+"force HTTPS" rule for this host or folder. `local.cfg` can still set
+another `sv_wwwBaseURL`.
 
 ## Match stats
 
@@ -448,6 +463,7 @@ list off (no download, nothing enforced).
 | Console: `WARNING: ban list: curl is missing` | The server runs on an old or foreign Docker image. Use `ghcr.io/vanguardmod/gameserver:latest`. |
 | Console: `WARNING: FastDL: could not fetch …/etmain/maps.txt` | The web space is down, the URL is wrong or `maps.txt` is missing. The server starts anyway; check the URL in a browser. |
 | Console: `WARNING: FastDL: … checksum mismatch` | `maps.txt` is older than the map file. Regenerate `maps.txt`, then restart. |
+| Console: `WARNING: FastDL: plain-http check of … failed (HTTP 301, redirect to https://…)` | The web space redirects plain http to https. ET 2.60b clients cannot follow that (no TLS, no redirects). Serve the FastDL host or folder over plain http without the redirect, then restart. `HTTP 404` instead: the mod pk3 is missing on the web space (see the layout above). |
 | Players download slowly although `FASTDL_URL` is set | The file is missing on the web space under exactly that name (case!), so the client fell back to the UDP download. |
 | `failed to load qagame` | Wrong architecture or a damaged install: reinstall. |
 | Bots do not join | `OMNIBOT=auto` with the `cup` profile means no bots. Set `OMNIBOT=1` or use `fun`. |
