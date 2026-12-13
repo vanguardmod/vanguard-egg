@@ -98,6 +98,13 @@ AUTO_UPDATE="${AUTO_UPDATE:-1}"
 VG_VERSION="${VG_VERSION:-latest}"
 PROFILE_REPO="${PROFILE_REPO:-vanguardmod/vanguard-tools}"
 PROFILE_REF="${PROFILE_REF:-main}"
+# Own release line (egg 1.3.4; the dev egg sets these): VG_REPO = the
+# repository whose releases the auto-update follows instead of the public
+# vanguardmod/vanguard-mod, VG_TOKEN = a read-only token for it,
+# VG_PRERELEASE=1 = pre-releases count. Empty VG_REPO = the public line.
+VG_REPO="${VG_REPO:-}"
+VG_TOKEN="${VG_TOKEN:-}"
+VG_PRERELEASE="${VG_PRERELEASE:-1}"
 
 # Installation state. The installer writes .vg-install-failed when it
 # starts and removes it only after its final check passed, so the marker
@@ -168,11 +175,23 @@ fi
 #            tag -> download vanguard-<tag>-server.zip, verify it against
 #            the SHA-256 digest GitHub publishes for the asset, unpack it
 #            into a staging dir, check it, then swap it into vanguard/.
+#            With VG_REPO set to another repository (the dev egg sets it,
+#            with the read-only token VG_TOKEN): the newest release of THAT
+#            repository instead (pre-releases too with VG_PRERELEASE=1),
+#            through the token API like the dev installer; such a server
+#            never looks at vanguardmod/vanguard-mod (egg 1.3.4).
 #   profile  the commit of PROFILE_REPO@PROFILE_REF; changed -> fetch that
 #            exact commit and replace the package-owned profile files.
 # Rules:
 #   - VG_VERSION pinned (e.g. 0.13.1) -> never update (neither mod nor
 #     profile: a newer profile may need a newer mod).
+#   - only forward, by vg_vercmp (below), never by plain text order: a
+#     release that is not newer than the installed build is never
+#     installed, and when the order is not certain nothing is changed.
+#   - an installed build whose version is not a plain public release
+#     (anything after X.Y.Z: -xN, -devN, -rcN, a git-describe tail) is
+#     never replaced by a public release automatically: it was installed on
+#     purpose, and only a Reinstall switches back (egg 1.3.4).
 #   - every failure (network, rate limit, checksum, disk) only warns; the
 #     server starts with what is installed. The GitHub check has a 3 s
 #     connect / 8 s total timeout, so an unreachable GitHub delays the
@@ -237,23 +256,259 @@ vg_pk3_main() {
     printf 'vanguard_v%s%s.pk3\n' "$out" "$suffix"
 }
 
+# --- Version order ------------------------------------------------------------
+# Why not "sort -V": it orders text, not VanguardMod versions. It puts
+# v0.25.0-dev1 ABOVE v0.25.0, so a dev server would never move on to the
+# release, and it cannot say "not certain" for a version it does not know.
+# vg_vercmp follows the rules of the version check on vanguardmod.com, so
+# the server panel and the egg agree:
+#   vX.Y.Z[.B]          a release; a missing 4th part counts as 0
+#                       (0.7.2.3 > 0.7.2, < 0.7.4)
+#   vX.Y.Z-devN         dev build N: a pre-release, below X.Y.Z and above
+#                       the release before it; numeric (dev2 < dev10)
+#   vX.Y.Z-<letters..>  any other pre-release (rc1, beta.2): below X.Y.Z,
+#                       natural order (rc9 < rc10)
+#   vX.Y.Z-xN           build N based on release X.Y.Z: counts as X.Y.Z
+#                       itself (EQUAL to the plain release, never older),
+#                       above every pre-release of X.Y.Z, and x3 < x4
+#   ...-N-gHASH, -dirty a development build (git describe): newer than
+#                       anything at or below its base, otherwise unknown;
+#                       two such builds are only equal with the same hash
+#   anything else       unparsable = unknown
+# "Unknown" (?) always means: do not update.
+
+# vg_verparse VERSION: split VERSION into VP_C ("MAJOR MINOR PATCH BUILD"),
+# VP_PRE (pre-release text, "" for a release and for -xN), VP_X (N of -xN
+# or ""), VP_DEV (1 = git-describe distance or dirty) and VP_HASH. Returns
+# 1 for anything that cannot be ordered safely.
+vg_verparse() {
+    local s="$1" re
+    VP_C="" VP_PRE="" VP_X="" VP_DEV=0 VP_HASH=""
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    if [ -z "$s" ] || [ "${#s}" -gt 64 ]; then return 1; fi
+    case "$s" in [vV]*) s="${s#?}" ;; esac
+    s="${s%%+*}"                                   # build metadata: ignored
+    if [[ "$s" =~ [-_][dD][iI][rR][tT][yY]$ ]]; then
+        VP_DEV=1
+        s="${s%??????}"
+    fi
+    if [[ "$s" =~ -([0-9]+)-g([0-9a-fA-F]{4,40})$ ]]; then
+        # Save the match first: the next [[ =~ ]] overwrites BASH_REMATCH.
+        local tail="${BASH_REMATCH[0]}" dist="${BASH_REMATCH[1]}"
+        VP_HASH="${BASH_REMATCH[2],,}"
+        if [[ "$dist" =~ [1-9] ]]; then VP_DEV=1; fi
+        s="${s%"$tail"}"
+    fi
+    re='^([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(\.([0-9]{1,6}))?(-([0-9A-Za-z][0-9A-Za-z.-]*))?$'
+    [[ "$s" =~ $re ]] || return 1
+    VP_C="$((10#${BASH_REMATCH[1]})) $((10#${BASH_REMATCH[2]})) $((10#${BASH_REMATCH[3]})) $((10#${BASH_REMATCH[5]:-0}))"
+    VP_PRE="${BASH_REMATCH[7]}"
+    if [ -n "$VP_PRE" ]; then
+        # A bare number ("0.7.4-17") could be a pre-release or a cut
+        # git-describe string: not safe to order.
+        [[ "$VP_PRE" =~ [A-Za-z] ]] || return 1
+        if [[ "$VP_PRE" =~ ^[xX]([0-9]{1,6})$ ]]; then
+            VP_X="$((10#${BASH_REMATCH[1]}))"
+            VP_PRE=""                              # -xN counts as the release
+        elif [[ "$VP_PRE" =~ ^[dD][eE][vV]([0-9]{1,6})$ ]]; then
+            VP_PRE="dev$((10#${BASH_REMATCH[1]}))"
+        fi
+    fi
+    return 0
+}
+
+# vg_natcmp A B: print -1, 0 or 1: natural, case-insensitive order of two
+# pre-release texts (runs of digits compare as numbers: rc9 < rc10).
+vg_natcmp() {
+    local a="${1,,}" b="${2,,}" ca cb na nb
+    while [ -n "$a" ] && [ -n "$b" ]; do
+        # The next chunk of each: a run of digits or a run of non-digits.
+        if [[ "$a" == [0-9]* ]]; then ca="${a%%[!0-9]*}"; else ca="${a%%[0-9]*}"; fi
+        if [[ "$b" == [0-9]* ]]; then cb="${b%%[!0-9]*}"; else cb="${b%%[0-9]*}"; fi
+        if [[ "$ca" == [0-9]* ]] && [[ "$cb" == [0-9]* ]]; then
+            # Numbers of any length: without leading zeros, the longer one
+            # is bigger; equal lengths compare as text (no overflow).
+            na="${ca#"${ca%%[!0]*}"}"
+            nb="${cb#"${cb%%[!0]*}"}"
+            if [ "${#na}" -ne "${#nb}" ]; then
+                if [ "${#na}" -lt "${#nb}" ]; then echo -1; else echo 1; fi
+                return 0
+            fi
+        else
+            na="$ca"
+            nb="$cb"
+        fi
+        if [[ "$na" < "$nb" ]]; then echo -1; return 0; fi
+        if [[ "$na" > "$nb" ]]; then echo 1; return 0; fi
+        a="${a:${#ca}}"
+        b="${b:${#cb}}"
+    done
+    if [ -z "$a" ] && [ -z "$b" ]; then echo 0
+    elif [ -z "$a" ]; then echo -1
+    else echo 1; fi
+}
+
+# vg_vercmp A B: print -1 (A older than B), 0 (same), 1 (A newer) or ?
+# (order not certain: unparsable, or development builds that cannot be
+# ordered). See the rules above.
+vg_vercmp() {
+    local ac apre ax adev ahash base=0 i
+    local -a an bn
+    vg_verparse "$1" || { echo '?'; return 0; }
+    ac="$VP_C" apre="$VP_PRE" ax="$VP_X" adev="$VP_DEV" ahash="$VP_HASH"
+    vg_verparse "$2" || { echo '?'; return 0; }
+    read -ra an <<<"$ac"
+    read -ra bn <<<"$VP_C"
+    for i in 0 1 2 3; do
+        if [ "${an[$i]}" -lt "${bn[$i]}" ]; then base=-1; break; fi
+        if [ "${an[$i]}" -gt "${bn[$i]}" ]; then base=1; break; fi
+    done
+    if [ "$base" = 0 ]; then
+        if [ -n "$ax" ] && [ -n "$VP_X" ]; then
+            if [ "$ax" -lt "$VP_X" ]; then base=-1; elif [ "$ax" -gt "$VP_X" ]; then base=1; fi
+        elif [ -z "$apre" ] && [ -n "$VP_PRE" ]; then
+            base=1                                  # release (or -xN) > pre-release
+        elif [ -n "$apre" ] && [ -z "$VP_PRE" ]; then
+            base=-1
+        elif [ -n "$apre" ]; then
+            base="$(vg_natcmp "$apre" "$VP_PRE")"
+        fi
+    fi
+    if [ "$adev" = 0 ] && [ "$VP_DEV" = 0 ]; then
+        echo "$base"
+    elif [ "$adev" = 1 ] && [ "$VP_DEV" = 0 ]; then
+        # A development build is certainly newer than its own base and
+        # anything before; past that it may or may not contain B.
+        if [ "$base" -ge 0 ]; then echo 1; else echo '?'; fi
+    elif [ "$adev" = 0 ]; then
+        if [ "$base" -le 0 ]; then echo -1; else echo '?'; fi
+    elif [ "$base" = 0 ] && [ -n "$ahash" ] && [ "$ahash" = "$VP_HASH" ]; then
+        echo 0
+    else
+        echo '?'
+    fi
+}
+
+# vg_is_plain VERSION: true for a plain public release tag (vX.Y.Z or the
+# old vX.Y.Z.B), false for anything with a suffix.
+vg_is_plain() { [[ "$1" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; }
+
+# repo_api URL [CURL ARGS...]: a GitHub API request for VG_REPO with the
+# read-only token VG_TOKEN (own release line, see the section header).
+# The token reaches curl as a header FILE read from a pipe (-H @<(...)):
+# printf is a shell builtin, so the token never shows up on a command line
+# (ps). curl sends a custom Authorization header only to the host it was
+# given, never to a redirect target on another host (an asset download
+# redirects to GitHub's file storage). Same short timeouts as api_get;
+# callers add their own Accept header and may raise --max-time.
+repo_api() {
+    local url="$1"
+    shift
+    curl -fsSL --proto '=https,http' --proto-redir '=https,http' --connect-timeout 3 --max-time 8 \
+        -A "vanguardmod-pterodactyl-start (+https://github.com/vanguardmod/vanguard-egg)" \
+        -H @<(printf 'Authorization: Bearer %s\n' "$VG_TOKEN") -H 'X-GitHub-Api-Version: 2022-11-28' \
+        "$@" "$url"
+}
+
+# vg_repo_newest JSON: the highest version (vg_vercmp) among the published
+# releases of a GitHub "list releases" answer: never drafts, pre-releases
+# only with VG_PRERELEASE=1, only tags vg_vercmp can order. Parsed with
+# grep because the image has no jq: every release object carries
+# tag_name, draft and prerelease in this order (GitHub's key order; the
+# assets inside have none of the three, and a key quoted inside a text
+# value is escaped as \" and cannot match). A release whose keys came in
+# another order would simply not count: no update rather than a wrong one.
+vg_repo_newest() {
+    local line tag="" draft="" best=""
+    while IFS= read -r line; do
+        case "$line" in
+            '"tag_name"'*)
+                tag="${line#*:}"
+                tag="${tag#"${tag%%[!\" ]*}"}"
+                tag="${tag%\"}"
+                draft="" ;;
+            '"draft"'*)
+                draft="${line##*[: ]}" ;;
+            '"prerelease"'*)
+                if [ -n "$tag" ] && [ "$draft" = false ] \
+                        && { [ "${line##*[: ]}" = false ] || [ "$VG_PRERELEASE" = 1 ]; } \
+                        && [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] \
+                        && vg_verparse "$tag"; then
+                    if [ -z "$best" ] || [ "$(vg_vercmp "$tag" "$best")" = 1 ]; then best="$tag"; fi
+                fi
+                tag="" ;;
+        esac
+    done < <(printf '%s' "$1" | grep -oE '"(tag_name|draft|prerelease)": *("[^"]*"|true|false)')
+    printf '%s' "$best"
+}
+
 # mod_update: see the section header. Returns 0 in every expected case.
 mod_update() {
     local installed installed_digest latest json digest arch zip stage f name undo pk3 rc=0
+    local own="" src asset order
+    local -a dl
     installed="$(marker_get vanguard_version)"
     installed_digest="$(marker_get vanguard_digest)"
     arch="$(marker_get etl_arch)"
     if [ -z "$arch" ]; then
         case "$(uname -m)" in aarch64|arm64) arch=aarch64 ;; *) arch=x86_64 ;; esac
     fi
-    if ! json="$(api_get "$VG_UPDATE_API/repos/vanguardmod/vanguard-mod/releases/latest" | tr -d '\n\r')"; then
-        upd_warn "GitHub not reachable or rate-limited - starting with the installed ${installed:-version}"
-        return 0
-    fi
-    latest="$(printf '%s' "$json" | grep -oE '"tag_name": *"[^"]+"' | head -n1 | sed -E 's/.*"([^"]+)"$/\1/')"
-    if ! printf '%s' "$latest" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.]+)?$'; then
-        upd_warn "unexpected answer from GitHub (no valid tag_name) - skipped"
-        return 0
+    zip="$UPD/server.zip"
+    if [ -n "$VG_REPO" ] && [ "$VG_REPO" != "vanguardmod/vanguard-mod" ]; then
+        # Own release line (the dev egg): only VG_REPO, through the token API
+        # like the dev installer; vanguardmod/vanguard-mod is never asked.
+        own=1
+        src="the newest release of $VG_REPO"
+        if ! [[ "$VG_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            upd_warn "VG_REPO '$(cfg_text "$VG_REPO")' is not owner/name - skipped"
+            return 0
+        fi
+        if [ -z "$VG_TOKEN" ]; then
+            upd_warn "VG_TOKEN is empty - cannot read $VG_REPO; starting with the installed ${installed:-version}"
+            return 0
+        fi
+        if ! json="$(repo_api "$VG_UPDATE_API/repos/$VG_REPO/releases?per_page=100" \
+                -H 'Accept: application/vnd.github+json' | tr -d '\n\r')"; then
+            upd_warn "could not list the releases of $VG_REPO (token wrong, expired or without access, or GitHub not reachable) - starting with the installed ${installed:-version}"
+            return 0
+        fi
+        latest="$(vg_repo_newest "$json")"
+        if [ -z "$latest" ]; then
+            upd_warn "no published release in $VG_REPO - starting with the installed ${installed:-version}"
+            return 0
+        fi
+        # The single release: its server.zip asset id (the asset API is the
+        # only way to download from a private repository) and its digest.
+        if ! json="$(repo_api "$VG_UPDATE_API/repos/$VG_REPO/releases/tags/$latest" \
+                -H 'Accept: application/vnd.github+json' | tr -d '\n\r')"; then
+            upd_warn "could not read release $latest of $VG_REPO - starting with the installed ${installed:-version}"
+            return 0
+        fi
+        asset=""
+        # Asset keys come url, id, ..., name, ..., digest: the id is in the
+        # last ".../releases/assets/<id>" URL BEFORE the zip's "name". Only
+        # when that name exists, or the URL of another asset would be taken.
+        if printf '%s' "$json" | grep -qE "\"name\": *\"vanguard-${latest//./\\.}-server\\.zip\""; then
+            asset="$(printf '%s' "$json" | sed -E "s/\"name\": *\"vanguard-${latest//./\\.}-server\\.zip\".*//" \
+                | grep -oE '/releases/assets/[0-9]+"' | tail -n1 | grep -oE '[0-9]+')" || true
+        fi
+        dl=(repo_api "$VG_UPDATE_API/repos/$VG_REPO/releases/assets/${asset:-none}"
+            -H 'Accept: application/octet-stream' --connect-timeout 5 --max-time 600 -o "$zip")
+    else
+        src="the latest release"
+        if ! json="$(api_get "$VG_UPDATE_API/repos/vanguardmod/vanguard-mod/releases/latest" | tr -d '\n\r')"; then
+            upd_warn "GitHub not reachable or rate-limited - starting with the installed ${installed:-version}"
+            return 0
+        fi
+        latest="$(printf '%s' "$json" | grep -oE '"tag_name": *"[^"]+"' | head -n1 | sed -E 's/.*"([^"]+)"$/\1/')"
+        if ! printf '%s' "$latest" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.]+)?$'; then
+            upd_warn "unexpected answer from GitHub (no valid tag_name) - skipped"
+            return 0
+        fi
+        dl=(curl -fsSL --proto '=https,http' --proto-redir '=https,http' --connect-timeout 5 --max-time 600
+            -A "vanguardmod-pterodactyl-start" -o "$zip"
+            "$VG_UPDATE_GITHUB/vanguardmod/vanguard-mod/releases/download/$latest/vanguard-$latest-server.zip")
     fi
     # The asset's object runs from its "name" to its "browser_download_url";
     # the digest ("sha256:<hex>", published by GitHub for every release asset)
@@ -277,15 +532,38 @@ mod_update() {
             return 0
         fi
         log "auto-update: $installed was re-published (server.zip digest changed) - refreshing"
-    elif [ -n "$installed" ] && [ "$(printf '%s\n%s\n' "$installed" "$latest" | sort -V | tail -n1)" != "$latest" ]; then
+    elif [ -n "$installed" ]; then
+        # A build that is not a plain public release (-xN, -devN, -rcN, a
+        # git-describe tail) was installed on purpose (pinned, or another
+        # egg); the public line must never replace it on its own - a newer
+        # public release would otherwise silently swap it for the plain
+        # build. Only a Reinstall switches. The own release line (VG_REPO)
+        # is exempt: its builds are such versions by design.
+        if [ -z "$own" ] && ! vg_is_plain "$installed"; then
+            log "auto-update: installed $installed is a non-public build; auto-update skipped (newest public: $latest). Reinstall to switch to the public build."
+            return 0
+        fi
         # Only move forward: a server that was pinned before and then set back
-        # to latest, or a withdrawn release, must not be downgraded here.
-        log "auto-update: installed $installed is newer than the latest release $latest - kept"
-        return 0
+        # to latest, or a withdrawn release, must not be downgraded here; and
+        # when the order is not certain, nothing changes.
+        order="$(vg_vercmp "$latest" "$installed")"
+        case "$order" in
+            1) ;;
+            0)  log "auto-update: VanguardMod $installed is up to date ($src $latest is the same version)"
+                return 0 ;;
+            -1) log "auto-update: installed $installed is newer than $src $latest - kept"
+                return 0 ;;
+            *)  log "auto-update: cannot tell whether $src $latest is newer than the installed $installed - kept"
+                return 0 ;;
+        esac
     fi
     for f in unzip sha256sum; do
         command -v "$f" >/dev/null 2>&1 || { upd_warn "$f is missing in this Docker image - update skipped (use ghcr.io/vanguardmod/gameserver:latest)"; return 0; }
     done
+    if [ -n "$own" ] && [ -z "$asset" ]; then
+        upd_warn "release $latest of $VG_REPO has no vanguard-$latest-server.zip - keeping ${installed:-the installed version}"
+        return 0
+    fi
     if [ -z "$digest" ]; then
         upd_warn "release $latest has no SHA-256 digest for vanguard-$latest-server.zip - not installed without a checksum"
         return 0
@@ -294,10 +572,7 @@ mod_update() {
     log "auto-update: update ${installed:-unknown} -> $latest"
     rm -rf "${UPD:?}"
     mkdir -p "$UPD/stage" "$UPD/previous" || { upd_warn "cannot create $UPD - skipped"; return 0; }
-    zip="$UPD/server.zip"
-    if ! curl -fsSL --proto '=https,http' --proto-redir '=https,http' --connect-timeout 5 --max-time 600 \
-            -A "vanguardmod-pterodactyl-start" -o "$zip" \
-            "$VG_UPDATE_GITHUB/vanguardmod/vanguard-mod/releases/download/$latest/vanguard-$latest-server.zip"; then
+    if ! "${dl[@]}"; then
         upd_warn "download of $latest failed - starting with ${installed:-the installed version}"
         rm -rf "${UPD:?}"; return 0
     fi
@@ -1128,7 +1403,9 @@ if [ -n "$STATS_KEY" ]; then
 fi
 # The key is not needed by etlded: drop it from the environment etlded
 # inherits (a server-side Lua script could otherwise read it via os.getenv).
-unset STATS_KEY
+# Same for the repository token of the own release line (VG_TOKEN): only
+# the auto-update above uses it.
+unset STATS_KEY VG_TOKEN
 
 # server.cfg chains the configs and starts the rotation (vstr d1).
 ARGS+=(+exec server.cfg)

@@ -200,6 +200,30 @@ und `VG_VERSION=latest` prüft jeder Start zuerst GitHub:
   das alte pk3, während Spieler das neue luden, und ihr Spiel lud es endlos
   neu. Mit einem älteren Egg installierte Server bekommen das nach einer
   **Neuinstallation**.
+- **nur vorwärts, nach Version statt nach Text** (ab Egg v1.3.4):
+  Versionen werden so geordnet wie bei der Versionsprüfung auf
+  vanguardmod.com. `v0.25.0-dev3` ist älter als `v0.25.0`, `-dev2` älter
+  als `-dev10`, `v0.7.2.3` liegt zwischen `v0.7.2` und `v0.7.4`, und ein
+  `-xN`-Build zählt wie sein Release (`v0.24.1-x3` = `v0.24.1`, `x3` <
+  `x4`). Ein Release, das nicht neuer ist, wird nie installiert
+  (`installed … is newer than the latest release … - kept`). Ist die
+  Reihenfolge nicht sicher (eine Version, die es nicht lesen kann), ändert
+  sich nichts (`cannot tell whether … is newer …`).
+- **ein Build, der kein normales öffentliches Release ist, bleibt** (ab Egg
+  v1.3.4): steht hinter `X.Y.Z` der installierten Version noch etwas
+  (`-x3`, `-dev2`, `-rc1`, ein `git describe`-Anhang …), wurde er bewusst
+  installiert (festgelegt oder mit einem anderen Egg), und ein
+  öffentliches Release ersetzt ihn nie von selbst. Die Konsole meldet
+  `auto-update: installed v0.24.1-x3 is a non-public build; auto-update
+  skipped (newest public: v0.24.2). Reinstall to switch to the public
+  build.` Eine **Neuinstallation** installiert das öffentliche Release; ein
+  Server auf einem normalen Release (`v0.24.1`) aktualisiert wie bisher.
+- **eigene Release-Linie** (ab Egg v1.3.4, nutzt das Dev-Egg): ist
+  `VG_REPO` ein anderes Repository und `VG_TOKEN` dessen Nur-Lese-Token,
+  folgt das Update nur den Releases dieses Repositorys (die höchste
+  Version; mit `VG_PRERELEASE=1` auch Pre-Releases, Entwürfe nie) über die
+  GitHub-API und schaut nie in `vanguardmod/vanguard-mod`. Das Token wird
+  nicht an den Gameserver-Prozess weitergegeben.
 - die ersetzten Dateien wandern nach **`.vg-previous/`** im Serverordner
   (eine Version wird aufbewahrt). Sie verlassen `vanguard/` absichtlich:
   ein altes pk3 dort läge weiter im Suchpfad des Pure-Servers.
@@ -432,6 +456,8 @@ die Bannliste ab (kein Download, nichts wird durchgesetzt).
 | Installationslog: `installer checksum mismatch` | Das geladene `install.sh` ist nicht das, mit dem dieses Egg gebaut wurde (Proxy, kaputter Download, von Hand bearbeitete oder aus einem unveröffentlichten Commit gebaute Egg-Datei). Die `egg-vanguardmod.json` eines Releases nehmen und **neu installieren**. Die Prüfsumme nie von Hand „reparieren“. |
 | Installationslog: `profile '…' not found` | Repository/Ref der Profile hat dieses Profil nicht. `PROFILE_REF` prüfen. |
 | Konsole: `RCON_PASSWORD is empty` / `must have at least 8 characters` | RCON-Passwort im Startup-Tab setzen. |
+| Konsole: `auto-update: installed … is a non-public build; auto-update skipped` | Der installierte Build ist kein normales öffentliches Release (siehe [Aktualisieren](#aktualisieren)); das Egg behält ihn absichtlich. Zum Wechsel auf das öffentliche Release **neu installieren**, sonst nichts tun. |
+| Konsole: `auto-update: cannot tell whether … is newer than the installed …` | Eine der beiden Versionen hat eine Form, die das Update nicht ordnen kann, also ändert es nichts. Für das neueste Release **neu installieren**. |
 | Konsole: `SERVER_PROFILE is 'cup' but 'fun' is installed` | Profil geändert; zum Übernehmen neu installieren. |
 | Konsole: `INSTALLATION INCOMPLETE` oder `vanguard-start.sh not found` | Die letzte Installation ist nicht fertig geworden (oft: Speicher voll; während der Installation braucht sie etwa 1 GB frei). Installationslog prüfen, Platz schaffen oder das Disk-Limit erhöhen, dann **neu installieren**. |
 | Server bleibt auf "starting" | Das Panel wartet auf `Opening IP socket`. In der Konsole den Fehler davor suchen; meist ist der Port schon belegt. |
