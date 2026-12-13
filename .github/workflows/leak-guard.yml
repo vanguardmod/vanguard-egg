@@ -1,0 +1,123 @@
+# ============================================================================
+# Leak guard: keep private material out of this public repository
+# ============================================================================
+# WHY THIS EXISTS (owner rule, non-negotiable):
+#   Official VanguardMod servers run additional protection that is not part
+#   of the public mod. Its name, its code, its identifiers and any
+#   description of how it works are private and must never appear in a
+#   public VanguardMod repository. Public text may say at most, neutrally,
+#   that official servers run additional protection; the global ban list is
+#   public under its neutral names (vg_banlist, vg_bl). This job is the
+#   tripwire: it FAILS the build as soon as a forbidden term is committed,
+#   so a leak is caught in CI instead of being published.
+#
+# WHY THE TERMS ARE ENCODED:
+#   A guard that spelled out the forbidden terms would publish them itself.
+#   The two term lists below are stored base64-encoded and decoded only at
+#   run time, so this file contains none of them in plain text (and needs no
+#   self-exclusion). To review a list, decode it locally:
+#       printf '%s' '<value>' | base64 -d; echo
+#   To change it, edit the decoded regex and re-encode it with
+#       printf '%s' '<regex>' | base64 -w0
+#   then run the job (or the same commands) locally before pushing.
+#
+# REUSABLE TEMPLATE:
+#   This file is identical in every public VanguardMod repository
+#   (vanguard-mod, vanguard-manual, vanguard-tools, vanguard-egg,
+#   vanguard-media, .github). Change it everywhere or nowhere.
+#
+# WHAT IT DOES:
+#   1. Greps every tracked text file (git grep -I skips binaries) for the
+#      case-insensitive term list LG_TERMS, then drops hits that only
+#      matched because of an allowlisted neutral token (ALLOW below).
+#   2. Greps the same files for the case-sensitive standalone abbreviation
+#      in LG_TOKEN. A hyphen right after it does not count, so the public
+#      ban-id format of the global ban list stays allowed.
+#   3. Checks every tracked path (file and folder names) against both lists.
+#   It prints only file:line locations, never the matching text: the CI log
+#   of a public repository is public too and must not repeat a leak.
+#   Runs on every push and every pull request, with no path filter.
+# ============================================================================
+
+name: leak-guard
+
+on:
+  push:
+  pull_request:
+
+# Read-only: the job only needs to read the code it checks out.
+permissions:
+  contents: read
+
+jobs:
+  leak-guard:
+    name: leak guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Scan tracked files and paths
+        shell: bash
+        env:
+          # base64 of the case-insensitive extended regex (see header).
+          LG_TERMS: 'd29sZlsgXy4tXT9ndWFyZHxcYndnX3xcYndnLShuYW1lfHRhZ2xpbmV8cm9vdClcYnxcYmFnZW50IGJyaWRnZXxcYmp1ZGdpbmcgc2VydmljZXxcYnNlcnZlci1zaWRlIHNpZ25hbHN8XGJtYWNoaW5lLWxlYXJuaW5nIGRldGVjdGlvbnxcYk1MIGRldGVjdGlvbnxcYmJhY2tlbmQgbGlua3xcYmFudGktY2hlYXQgaGFuZHNoYWtl'
+          # base64 of the case-sensitive extended regex for the standalone
+          # abbreviation (see header).
+          LG_TOKEN: 'KF58W15BLVphLXowLTlfXSlXRyhbXkEtWmEtejAtOV8tXXwkKQ=='
+        run: |
+          set -euo pipefail
+
+          # Decode the lists. An empty or broken value must fail the job:
+          # a guard that silently checks nothing is worse than none.
+          terms="$(printf '%s' "$LG_TERMS" | base64 -d)"
+          token="$(printf '%s' "$LG_TOKEN" | base64 -d)"
+          if [ -z "$terms" ] || [ -z "$token" ]; then
+            echo "::error::leak guard: term list is empty or not valid base64"
+            exit 1
+          fi
+
+          # Neutral tokens that must never count as a hit (|-joined ERE).
+          # The public ban list is named vg_banlist*; it does not match the
+          # terms today, but stays allowed if the list is ever broadened.
+          ALLOW='vg_banlist'
+
+          violations=""
+
+          # 1) Text content, case-insensitive. For each hit, strip the
+          #    allowlisted tokens from the line and test again; only a line
+          #    that still matches is a violation. Only "file:line" is kept.
+          hits="$(git grep -nI --no-color -iE "$terms" -- . || true)"
+          if [ -n "$hits" ]; then
+            while IFS= read -r line; do
+              [ -n "$line" ] || continue
+              stripped="$(printf '%s' "$line" | sed -E "s/($ALLOW)//Ig")"
+              if printf '%s' "$stripped" | grep -qiE "$terms"; then
+                violations="${violations}$(printf '%s' "$line" | cut -d: -f1,2)"$'\n'
+              fi
+            done <<< "$hits"
+          fi
+
+          # 2) Text content, standalone abbreviation, case-sensitive.
+          tokhits="$(git grep -nI --no-color -E "$token" -- . | cut -d: -f1,2 || true)"
+          if [ -n "$tokhits" ]; then
+            violations="${violations}${tokhits}"$'\n'
+          fi
+
+          # 3) Paths: a file or folder name can leak just like its content.
+          pathhits="$(git ls-files | grep -iE "$terms" || true)"
+          pathtok="$(git ls-files | grep -E "$token" || true)"
+          for p in "$pathhits" "$pathtok"; do
+            if [ -n "$p" ]; then
+              violations="${violations}$(printf '%s\n' "$p" | sed 's/^/path: /')"$'\n'
+            fi
+          done
+
+          if [ -n "$(printf '%s' "$violations" | tr -d '[:space:]')" ]; then
+            echo "::error::leak guard: forbidden private terms found. This repository is public; remove or neutralise the locations below (official servers may only be described as running additional protection)."
+            printf '%s' "$violations" | sort -u
+            exit 1
+          fi
+
+          echo "OK: no forbidden terms in tracked files or paths."
