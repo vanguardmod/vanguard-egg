@@ -121,3 +121,42 @@ jobs:
           fi
 
           echo "OK: no forbidden terms in tracked files or paths."
+
+      - name: No private contact data
+        shell: bash
+        env:
+          # sha256 of the lower-cased private contact tokens (e-mail
+          # addresses and a personal domain) that must never be in a
+          # public repository. WHY hashes: listing the addresses here
+          # would publish exactly what this step protects. To add one:
+          #   printf '%s' '<token in lower case>' | sha256sum
+          PC_HASHES: >-
+            97a02c782c21df5d906e153a42abf565bbf6a879792a8562f61635b8d35c9c04
+            90ef0483e2634c7a51748f3418b3723646c17f57c6ae6e576c3878ae5cbcd4b2
+            b92ed6aab045d62673f92255d9ec55088db91b2b1fa5de11335eed543adfb0fa
+        run: |
+          set -euo pipefail
+          # Every e-mail-like and domain-like token of the tracked text
+          # files (git grep -I skips binaries), lower-cased and hashed;
+          # a token whose hash is listed fails the job. Only "file:line"
+          # is printed, never the token itself.
+          git grep -nI -o -i -E '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|[a-z0-9-]+(\.[a-z0-9-]+)+' -- . \
+            | python3 -I -c '
+          import hashlib, os, sys
+          bad = set(os.environ["PC_HASHES"].split())
+          hits = set()
+          for line in sys.stdin:
+              f, n, tok = line.rstrip("\n").split(":", 2)
+              tok = tok.lower()
+              cands = {tok}
+              if "@" in tok:
+                  cands.add(tok.split("@", 1)[1])
+              for c in cands:
+                  if hashlib.sha256(c.encode()).hexdigest() in bad:
+                      hits.add(f + ":" + n)
+          if hits:
+              print("::error::private contact data found (this repository is public); remove it at:")
+              print("\n".join(sorted(hits)))
+              sys.exit(1)
+          print("OK: no private contact data in tracked files")
+          '
