@@ -358,8 +358,16 @@ mod_update() {
             mvlog "$f" "$VG/$name" || exit 1
         done
         # 3. Omni-bot: new runtime and scripts, but the admin's et/user and
-        #    et/logs move over into the new tree.
-        if [ -d "$stage/omni-bot" ]; then
+        #    et/logs move over into the new tree. Only when the release
+        #    brings a COMPLETE runtime (this server's bot library
+        #    omnibot_et.<arch>.so, global_scripts/ and et/), the same rule
+        #    as the installer's omnibot_prepare: a release without one
+        #    (VanguardMod v0.25.0-dev2/-dev3 shipped none) must not swap a
+        #    working runtime for nothing. The installed one is then kept
+        #    and the console says so; its partial copy in the stage is
+        #    deleted with $UPD below.
+        if [ -f "$stage/omni-bot/omnibot_et.$arch.so" ] && [ -d "$stage/omni-bot/global_scripts" ] \
+                && [ -d "$stage/omni-bot/et" ]; then
             rm -rf "$stage/omni-bot/et/user" "$stage/omni-bot/et/logs"
             mkdir -p "$stage/omni-bot/et"
             for f in user logs; do
@@ -367,6 +375,8 @@ mod_update() {
             done
             if [ -d "$VG/omni-bot" ]; then mvlog "$VG/omni-bot" "$UPD/previous/omni-bot" || exit 1; fi
             mvlog "$stage/omni-bot" "$VG/omni-bot" || exit 1
+        else
+            upd_warn "release $latest has no complete Omni-bot runtime (omnibot_et.$arch.so, global_scripts/, et/) - keeping the installed vanguard/omni-bot/"
         fi
     ) || rc=$?
     if [ "$rc" -ne 0 ]; then
