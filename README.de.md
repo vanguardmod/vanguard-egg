@@ -448,8 +448,9 @@ nicht zu `egg/VERSION` passt.
 | [vanguardmod/vanguard-manual](https://github.com/vanguardmod/vanguard-manual) | Das Handbuch, Englisch und Deutsch (AsciiDoc → PDF/HTML). Releases: <https://github.com/vanguardmod/vanguard-manual/releases> |
 | [vanguardmod/vanguard-tools](https://github.com/vanguardmod/vanguard-tools) | Werkzeuge für Serverbetreiber: der Config-Builder (GUI + CLI für `server.cfg`), der Updater `vanguard-update`, der Stats-Shipper (fertige Matches an vanguardmod.com) und die Konfiguration der offiziellen Server |
 | [vanguardmod/vanguard-egg](https://github.com/vanguardmod/vanguard-egg) | Pterodactyl-Egg und Docker-Image (`ghcr.io/vanguardmod/gameserver`) für VanguardMod-Gameserver (dieses Repository). MIT |
-| [vanguardmod/vanguard-media](https://github.com/vanguardmod/vanguard-media) | Screenshots und GIFs für Handbuch, Website und diese READMEs, die Videos (Trailer, Gameplay-Videos und Feature-Clips; Player: <https://vanguardmod.github.io/media/de/>), dazu der Asset-Leitfaden und die Prüfskripte für Modell-, Textur- und Sound-Ersteller. Alle Rechte vorbehalten (Prüfskripte: MIT) |
+| [vanguardmod/vanguard-media](https://github.com/vanguardmod/vanguard-media) | Screenshots und GIFs für Handbuch, Website und diese READMEs, die Videos (Trailer, Gameplay-Videos und Feature-Clips; Player: <https://vanguardmod.github.io/vanguard-media/de/>), dazu der Asset-Leitfaden und die Prüfskripte für Modell-, Textur- und Sound-Ersteller. Alle Rechte vorbehalten (Prüfskripte: MIT) |
 | [vanguardmod.com](https://vanguardmod.com) | Website. Downloads, Online-Handbuch, öffentliche Serverliste und die globale Bannliste werden ausgerollt (die Live-Seite zeigt noch "coming soon") |
+| [YouTube: @vanguardmod](https://youtube.com/@vanguardmod) | Offizieller YouTube-Kanal (Englisch): Trailer, Gameplay-Videos der Spielmodi und Feature-Clips. Dieselben Videos (EN + DE) gibt es auf der Player-Seite des Media-Repos |
 
 ## Lizenz
 
